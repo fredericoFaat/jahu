@@ -4,7 +4,7 @@ extends Control
 ## Minijogo mobile de arrastar objetos essenciais para o planejamento em 5 segundos.
 
 const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
-const NEXT_MISSION_SCENE := "res://scenes/game/flight_2d.tscn"
+const NEXT_MISSION_SCENE := "res://scenes/missions/ato2_sabotagem.tscn"
 const ROUND_DURATION := 5.0
 const REQUIRED_COUNT_PER_ROUND := 3
 const UNNECESSARY_COUNT_PER_ROUND := 3

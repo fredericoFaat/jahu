@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://c5vxhu4bamjj4"]
+
+[ext_resource type="Script" uid="uid://7d82golsmfxe" path="res://scripts/missions/ato2_sabotagem.gd" id="1_sr2vj"]
+
+[node name="Ato2Sabotagem" type="Control" unique_id=93265515]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_sr2vj")

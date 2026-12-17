@@ -56,13 +56,10 @@ const DISTRACTORS: Array[Dictionary] = [
 	{"rect": Rect2(525, 240, 185, 110), "msg": "Essas chaves no painel da parede estão limpas e sem uso recente."}
 ]
 
-const PRIORITY_IDS: Array[String] = ["filtros", "conexoes"]
-
 var _found_ids: Dictionary = {}
 var _checklist_labels: Dictionary = {}
 var _hotspot_markers: Dictionary = {}
 var _mistakes: int = 0
-var _selected_priorities: Dictionary = {}
 
 var _play_layer: Control
 var _feedback_label: Label
@@ -70,9 +67,6 @@ var _count_label: Label
 
 var _briefing_overlay: ColorRect
 var _clues_overlay: ColorRect
-var _priority_overlay: ColorRect
-var _priority_feedback: Label
-var _priority_buttons: Dictionary = {}
 var _result_overlay: ColorRect
 var _result_desc: Label
 
@@ -85,7 +79,6 @@ func _ready() -> void:
 	_build_checklist_bar()
 	_build_briefing_overlay()
 	_build_clues_overlay()
-	_build_priority_overlay()
 	_build_result_overlay()
 	_briefing_overlay.visible = true
 
@@ -286,7 +279,7 @@ func _build_briefing_overlay() -> void:
 	vbox.add_child(rules)
 
 	var rules_lbl := Label.new()
-	rules_lbl.text = "COMO JOGAR:\n1) Encontre na oficina os 5 componentes: Recipiente de combustível, Tubulações, Filtros, Pontos de conexão e Ferramentas de manutenção.\n2) Cuidado com objetos visualmente semelhantes! Use o botão 'PISTAS EM DOCUMENTOS' para confirmar cada peça.\n3) Ao encontrar todos, selecione os 2 elementos que devem ser examinados primeiro."
+	rules_lbl.text = "COMO JOGAR:\n1) Encontre na oficina os 5 componentes: Recipiente de combustível, Tubulações, Filtros, Pontos de conexão e Ferramentas de manutenção.\n2) Cuidado com objetos visualmente semelhantes! Use o botão 'PISTAS EM DOCUMENTOS' para confirmar cada peça."
 	rules_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rules_lbl.add_theme_font_size_override("font_size", 15)
 	rules_lbl.add_theme_color_override("font_color", COLOR_INK)
@@ -334,74 +327,11 @@ func _build_clues_overlay() -> void:
 		lbl.add_theme_color_override("font_color", COLOR_INK)
 		vbox.add_child(lbl)
 
-	var note := Label.new()
-	note.text = "\nNOTA PERICIAL (PRIORIDADE): Para conter contaminantes antes que atinjam o motor, os primeiros itens a examinar devem ser os FILTROS e os PONTOS DE CONEXÃO."
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.add_theme_font_size_override("font_size", 15)
-	note.add_theme_color_override("font_color", COLOR_CRIMSON)
-	vbox.add_child(note)
-
 	var close_btn := _make_button("FECHAR PISTAS", true, 44)
 	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	close_btn.custom_minimum_size = Vector2(200, 44)
 	close_btn.pressed.connect(func() -> void: _clues_overlay.visible = false)
 	vbox.add_child(close_btn)
-
-
-func _build_priority_overlay() -> void:
-	_priority_overlay = ColorRect.new()
-	_priority_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_priority_overlay.color = Color(0.05, 0.04, 0.03, 0.86)
-	_priority_overlay.visible = false
-	add_child(_priority_overlay)
-
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_priority_overlay.add_child(center)
-
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(720, 500)
-	panel.add_theme_stylebox_override("panel", _make_panel_style(COLOR_PARCHMENT, COLOR_GOLD))
-	center.add_child(panel)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
-	panel.add_child(vbox)
-
-	var h := Label.new()
-	h.text = "ANÁLISE PERICIAL — O QUE EXAMINAR PRIMEIRO?"
-	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	h.add_theme_font_size_override("font_size", 22)
-	h.add_theme_color_override("font_color", COLOR_CRIMSON)
-	vbox.add_child(h)
-
-	var desc := Label.new()
-	desc.text = "Você encontrou todas as 5 evidências! Selecione os 2 ELEMENTOS que devem ser examinados PRIMEIRO para descobrir por onde o contaminante entrou no sistema:"
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc.add_theme_font_size_override("font_size", 15)
-	desc.add_theme_color_override("font_color", COLOR_INK)
-	vbox.add_child(desc)
-
-	for ev in EVIDENCES:
-		var ev_id: String = ev["id"]
-		var btn := _make_button("☐  " + ev["title"], false, 44)
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.pressed.connect(func() -> void: _toggle_priority(ev_id, ev["title"], btn))
-		vbox.add_child(btn)
-		_priority_buttons[ev_id] = btn
-
-	_priority_feedback = Label.new()
-	_priority_feedback.text = "Selecione 2 elementos."
-	_priority_feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_priority_feedback.add_theme_font_size_override("font_size", 14)
-	_priority_feedback.add_theme_color_override("font_color", COLOR_INK)
-	vbox.add_child(_priority_feedback)
-
-	var confirm_btn := _make_button("CONFIRMAR PRIORIDADE >>", true, 48)
-	confirm_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	confirm_btn.custom_minimum_size = Vector2(280, 48)
-	confirm_btn.pressed.connect(_check_priority)
-	vbox.add_child(confirm_btn)
 
 
 func _build_result_overlay() -> void:
@@ -472,34 +402,8 @@ func _on_evidence_clicked(ev_id: String, ev_title: String) -> void:
 	_feedback_label.add_theme_color_override("font_color", Color("#74e379"))
 
 	if _found_ids.size() >= EVIDENCES.size():
-		_priority_overlay.visible = true
-
-
-func _toggle_priority(ev_id: String, ev_title: String, btn: Button) -> void:
-	if _selected_priorities.has(ev_id):
-		_selected_priorities.erase(ev_id)
-		btn.text = "☐  " + ev_title
-	elif _selected_priorities.size() < 2:
-		_selected_priorities[ev_id] = true
-		btn.text = "☑  " + ev_title
-	else:
-		_priority_feedback.text = "Você já selecionou 2 elementos. Desmarque um para trocar."
-		_priority_feedback.add_theme_color_override("font_color", COLOR_CRIMSON)
-
-
-func _check_priority() -> void:
-	if _selected_priorities.size() != 2:
-		_priority_feedback.text = "Selecione exatamente 2 elementos para confirmar."
-		_priority_feedback.add_theme_color_override("font_color", COLOR_CRIMSON)
-		return
-
-	if _selected_priorities.has("filtros") and _selected_priorities.has("conexoes"):
-		_priority_overlay.visible = false
-		_result_desc.text = "Excelente análise pericial! Examinando primeiro os Filtros e os Pontos de Conexão, a equipe identificou rapidamente onde o contaminante entrou e evitou danos aos motores do Jahu.\n(Equívocos na busca: %d)" % _mistakes
+		_result_desc.text = "Excelente investigação! Você localizou todas as 5 evidências do sistema de combustível na oficina e evitou danos aos motores do Jahu.\n(Equívocos na busca: %d)" % _mistakes
 		_result_overlay.visible = true
-	else:
-		_priority_feedback.text = "✗ Prioridade incorreta! Dica dos documentos: foque onde o contaminante entra e onde fica retido antes do motor."
-		_priority_feedback.add_theme_color_override("font_color", COLOR_CRIMSON)
 
 
 func _make_button(label_text: String, primary: bool, min_h: int) -> Button:

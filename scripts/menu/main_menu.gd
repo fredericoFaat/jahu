@@ -2,7 +2,7 @@ extends Control
 
 ## Menu principal 2D de "Jahu: A Travessia do Atlântico".
 
-const FLIGHT_SCENE := "res://scenes/game/flight_2d.tscn"
+const FLIGHT_SCENE := "res://scenes/missions/ato1_genova.tscn"
 
 const COLOR_CRIMSON := Color("#7e1f1a")
 const COLOR_CRIMSON_HOVER := Color("#9b2822")

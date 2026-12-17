@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://dryoac6ccdat1"]
+
+[ext_resource type="Script" uid="uid://dx5j0g3foheba" path="res://scripts/missions/ato1_genova.gd" id="1_7scvp"]
+
+[node name="Ato1Genova" type="Control" unique_id=1751302293]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_7scvp")

@@ -4,7 +4,7 @@ extends Control
 ## Minijogo de objetos escondidos na oficina + pistas em documentos + priorização de exame.
 
 const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
-const NEXT_MISSION_SCENE := "res://scenes/game/flight_2d.tscn"
+const NEXT_MISSION_SCENE := "res://scenes/missions/ato3_alicante.tscn"
 
 const COLOR_CRIMSON := Color("#7e1f1a")
 const COLOR_CRIMSON_HOVER := Color("#9b2822")

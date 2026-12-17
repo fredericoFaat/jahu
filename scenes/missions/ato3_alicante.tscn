@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://nysih33cx6lp"]
+
+[ext_resource type="Script" uid="uid://be0fvb0nbsro4" path="res://scripts/missions/ato3_alicante.gd" id="1_dsygb"]
+
+[node name="Ato3Alicante" type="Control" unique_id=733712988]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_dsygb")

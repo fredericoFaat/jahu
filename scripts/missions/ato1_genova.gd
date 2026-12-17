@@ -6,6 +6,8 @@ extends Control
 const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const NEXT_MISSION_SCENE := "res://scenes/game/flight_2d.tscn"
 const ROUND_DURATION := 5.0
+const REQUIRED_COUNT_PER_ROUND := 3
+const UNNECESSARY_COUNT_PER_ROUND := 3
 
 const COLOR_CRIMSON := Color("#7e1f1a")
 const COLOR_CRIMSON_HOVER := Color("#9b2822")
@@ -14,31 +16,34 @@ const COLOR_GOLD := Color("#d4ae6a")
 const COLOR_INK := Color("#2c1d11")
 const COLOR_CREAM := Color("#f7ebd2")
 
-const ITEMS_DATA: Array[Dictionary] = [
+const REQUIRED_POOL: Array[Dictionary] = [
 	{"id": "ferramentas", "title": "Ferramentas", "required": true, "texture": "res://assets/art/items/ferramentas.jpg"},
 	{"id": "documentos", "title": "Documentos", "required": true, "texture": "res://assets/art/items/documentos.jpg"},
 	{"id": "mapas", "title": "Mapas", "required": true, "texture": "res://assets/art/items/mapas.jpg"},
+	{"id": "bussola", "title": "Bússola", "required": true, "texture": "res://assets/art/items/bussola.jpg"},
+	{"id": "combustivel", "title": "Combustível", "required": true, "texture": "res://assets/art/items/combustivel.jpg"}
+]
+
+const UNNECESSARY_POOL: Array[Dictionary] = [
 	{"id": "mala", "title": "Mala de Luxo", "required": false, "texture": "res://assets/art/items/mala_luxo.jpg"},
 	{"id": "gramofone", "title": "Gramofone", "required": false, "texture": "res://assets/art/items/gramofone.jpg"},
-	{"id": "guarda_chuva", "title": "Guarda-chuva", "required": false, "texture": "res://assets/art/items/guarda_chuva.jpg"}
+	{"id": "guarda_chuva", "title": "Guarda-chuva", "required": false, "texture": "res://assets/art/items/guarda_chuva.jpg"},
+	{"id": "livros", "title": "Livros Pesados", "required": false, "texture": "res://assets/art/items/livros.jpg"}
 ]
 
 var _phase_playing: bool = false
 var _time_left: float = ROUND_DURATION
 var _placed_required: int = 0
-var _required_total: int = 3
-var _funding_chosen: bool = false
+var _current_required_names: Array[String] = []
 
 var _items_layer: Control
 var _drop_zone: PanelContainer
-var _drop_slots_box: HBoxContainer
 var _timer_label: Label
 var _timer_bar: ProgressBar
 var _count_label: Label
 var _feedback_label: Label
 
 var _briefing_overlay: ColorRect
-var _funding_feedback: Label
 var _start_btn: Button
 
 var _result_overlay: ColorRect
@@ -51,6 +56,7 @@ var _spawned_items: Array[DraggableItem] = []
 
 
 func _ready() -> void:
+	randomize()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_background()
 	_build_hud()
@@ -120,7 +126,7 @@ func _build_hud() -> void:
 	title_box.add_child(title)
 
 	_count_label = Label.new()
-	_count_label.text = "Itens essenciais no planejamento: 0 / 3"
+	_count_label.text = "Materiais necessários no planejamento: 0 / %d" % REQUIRED_COUNT_PER_ROUND
 	_count_label.add_theme_font_size_override("font_size", 15)
 	_count_label.add_theme_color_override("font_color", COLOR_CREAM)
 	title_box.add_child(_count_label)
@@ -146,7 +152,6 @@ func _build_hud() -> void:
 
 
 func _build_playfield() -> void:
-	# Área esquerda (rótulo de referência)
 	var left_panel := PanelContainer.new()
 	left_panel.offset_left = 24
 	left_panel.offset_top = 112
@@ -162,7 +167,6 @@ func _build_playfield() -> void:
 	left_lbl.add_theme_color_override("font_color", COLOR_GOLD)
 	left_panel.add_child(left_lbl)
 
-	# Área direita: Zona de Planejamento
 	_drop_zone = PanelContainer.new()
 	_drop_zone.offset_left = 656
 	_drop_zone.offset_top = 112
@@ -183,18 +187,16 @@ func _build_playfield() -> void:
 	drop_vbox.add_child(drop_title)
 
 	var drop_sub := Label.new()
-	drop_sub.text = "O peso do hidroavião Jahu é limitado!\nSolte aqui apenas os equipamentos indispensáveis para o voo."
+	drop_sub.text = "O peso do hidroavião Jahu é limitado!\nSolte aqui apenas os materiais indispensáveis para o voo."
 	drop_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	drop_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	drop_sub.add_theme_font_size_override("font_size", 15)
 	drop_sub.add_theme_color_override("font_color", COLOR_INK)
 	drop_vbox.add_child(drop_sub)
 
-	_drop_slots_box = HBoxContainer.new()
-	_drop_slots_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	_drop_slots_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_drop_slots_box.add_theme_constant_override("separation", 16)
-	drop_vbox.add_child(_drop_slots_box)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	drop_vbox.add_child(spacer)
 
 	_feedback_label = Label.new()
 	_feedback_label.text = ""
@@ -203,7 +205,6 @@ func _build_playfield() -> void:
 	_feedback_label.add_theme_color_override("font_color", COLOR_CRIMSON)
 	drop_vbox.add_child(_feedback_label)
 
-	# Camada livre para os objetos arrastáveis ficarem acima dos painéis
 	_items_layer = Control.new()
 	_items_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_items_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -221,73 +222,43 @@ func _build_briefing_overlay() -> void:
 	_briefing_overlay.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(860, 560)
+	panel.custom_minimum_size = Vector2(780, 440)
 	panel.add_theme_stylebox_override("panel", _make_panel_style(COLOR_PARCHMENT, COLOR_GOLD))
 	center.add_child(panel)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_theme_constant_override("separation", 18)
 	panel.add_child(vbox)
 
 	var h := Label.new()
 	h.text = "ATO 1 — O SONHO E A RESISTÊNCIA"
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	h.add_theme_font_size_override("font_size", 26)
+	h.add_theme_font_size_override("font_size", 28)
 	h.add_theme_color_override("font_color", COLOR_CRIMSON)
 	vbox.add_child(h)
 
 	var story := Label.new()
-	story.text = "Brasil e Itália (1926–1927): O piloto João Ribeiro de Barros sonha em cruzar o Atlântico Sul a bordo do hidroavião Savoia-Marchetti S.55 'Jahu'. Sem verba oficial e com limite rígido de peso na aeronave, é preciso financiar a expedição e separar os equipamentos indispensáveis.\n\n1) Avalie a alternativa de financiamento para viabilizar a decolagem em Gênova:"
+	story.text = "Brasil e Itália (1926–1927): O piloto João Ribeiro de Barros sonha em realizar a primeira travessia aérea do Atlântico Sul a bordo do hidroavião Savoia-Marchetti S.55 'Jahu'. Mesmo enfrentando grandes dificuldades para conseguir apoio e recursos, a expedição está prestes a ganhar forma em Gênova — mas cada quilo a bordo importa."
 	story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	story.add_theme_font_size_override("font_size", 15)
+	story.add_theme_font_size_override("font_size", 16)
 	story.add_theme_color_override("font_color", COLOR_INK)
 	vbox.add_child(story)
 
-	var opt_a := _make_button("A) Vender bens pessoais e mobilizar apoio popular da colônia em São Paulo", false, 46)
-	opt_a.pressed.connect(func() -> void:
-		_funding_chosen = true
-		_funding_feedback.text = "✓ Correto! Com esforço próprio e apoio da comunidade, os recursos mínimos foram garantidos. Agora separe os itens necessários em 5 segundos!"
-		_funding_feedback.add_theme_color_override("font_color", Color("#1f571e"))
-		_start_btn.disabled = false
-	)
-	vbox.add_child(opt_a)
+	var challenge_box := PanelContainer.new()
+	challenge_box.add_theme_stylebox_override("panel", _make_panel_style(Color("#e4cfa6"), Color("#9a7846")))
+	vbox.add_child(challenge_box)
 
-	var opt_b := _make_button("B) Aguardar verba estatal por tempo indeterminado em Gênova", false, 46)
-	opt_b.pressed.connect(func() -> void:
-		_funding_chosen = false
-		_funding_feedback.text = "✗ Sem iniciativa própria, a expedição ficaria parada e perderia a janela climática. Tente outra alternativa."
-		_funding_feedback.add_theme_color_override("font_color", COLOR_CRIMSON)
-		_start_btn.disabled = true
-	)
-	vbox.add_child(opt_b)
+	var challenge_lbl := Label.new()
+	challenge_lbl.text = "COMO JOGAR O DESAFIO:\n• Você terá 5 SEGUNDOS para organizar a expedição.\n• Arraste para a ÁREA DO PLANEJAMENTO apenas os 3 materiais necessários para o voo (como ferramentas, documentos, mapas, bússola ou combustível).\n• Evite os itens desnecessários para não sobrecarregar o Jahu!"
+	challenge_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	challenge_lbl.add_theme_font_size_override("font_size", 15)
+	challenge_lbl.add_theme_color_override("font_color", COLOR_INK)
+	challenge_box.add_child(challenge_lbl)
 
-	var opt_c := _make_button("C) Cortar a manutenção dos motores para economizar dinheiro", false, 46)
-	opt_c.pressed.connect(func() -> void:
-		_funding_chosen = false
-		_funding_feedback.text = "✗ Arriscado! A travessia oceânica exige motores revisados e equipamentos completos. Reavalie."
-		_funding_feedback.add_theme_color_override("font_color", COLOR_CRIMSON)
-		_start_btn.disabled = true
-	)
-	vbox.add_child(opt_c)
-
-	_funding_feedback = Label.new()
-	_funding_feedback.text = "Escolha uma alternativa de financiamento para liberar o planejamento."
-	_funding_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_funding_feedback.add_theme_font_size_override("font_size", 15)
-	_funding_feedback.add_theme_color_override("font_color", COLOR_INK)
-	vbox.add_child(_funding_feedback)
-
-	var rule := Label.new()
-	rule.text = "2) Desafio: Você terá apenas 5 SEGUNDOS para arrastar todos os objetos necessários (Ferramentas, Documentos e Mapas) para a Área do Planejamento!"
-	rule.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	rule.add_theme_font_size_override("font_size", 15)
-	rule.add_theme_color_override("font_color", COLOR_CRIMSON)
-	vbox.add_child(rule)
-
-	_start_btn = _make_button("COMEÇAR PREPARAÇÃO (5s) >>", true, 50)
-	_start_btn.disabled = true
+	_start_btn = _make_button("COMEÇAR A PREPARAÇÃO (5s) >>", true, 54)
 	_start_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_start_btn.custom_minimum_size = Vector2(320, 50)
+	_start_btn.custom_minimum_size = Vector2(340, 54)
 	_start_btn.pressed.connect(_start_round)
 	vbox.add_child(_start_btn)
 
@@ -304,7 +275,7 @@ func _build_result_overlay() -> void:
 	_result_overlay.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(620, 340)
+	panel.custom_minimum_size = Vector2(640, 350)
 	panel.add_theme_stylebox_override("panel", _make_panel_style(COLOR_PARCHMENT, COLOR_GOLD))
 	center.add_child(panel)
 
@@ -370,21 +341,34 @@ func _spawn_items() -> void:
 		if is_instance_valid(item):
 			item.queue_free()
 	_spawned_items.clear()
+	_current_required_names.clear()
 
-	var shuffled := ITEMS_DATA.duplicate()
-	shuffled.shuffle()
+	# Sorteia novos itens a cada tentativa a partir dos dois conjuntos
+	var req_pool := REQUIRED_POOL.duplicate()
+	req_pool.shuffle()
+	var unnec_pool := UNNECESSARY_POOL.duplicate()
+	unnec_pool.shuffle()
 
-	# Grade 3x2 na área esquerda (grande e confortável para toque mobile)
+	var round_items: Array[Dictionary] = []
+	for i in range(REQUIRED_COUNT_PER_ROUND):
+		var chosen: Dictionary = req_pool[i]
+		round_items.append(chosen)
+		_current_required_names.append(chosen["title"])
+	for i in range(UNNECESSARY_COUNT_PER_ROUND):
+		round_items.append(unnec_pool[i])
+
+	round_items.shuffle()
+
 	var start_x := 46.0
 	var start_y := 164.0
 	var step_x := 190.0
 	var step_y := 178.0
 
-	for i in range(shuffled.size()):
+	for i in range(round_items.size()):
 		var col := i % 3
 		var row := int(i / 3)
 		var item := DraggableItem.new()
-		item.setup(shuffled[i])
+		item.setup(round_items[i])
 		var pos := Vector2(start_x + col * step_x, start_y + row * step_y)
 		item.position = pos
 		item.home_position = pos
@@ -418,7 +402,7 @@ func _on_item_dropped(item: DraggableItem, drop_pos: Vector2) -> void:
 		_feedback_label.add_theme_color_override("font_color", Color("#1f571e"))
 		_update_count_ui()
 
-		if _placed_required >= _required_total:
+		if _placed_required >= REQUIRED_COUNT_PER_ROUND:
 			_end_round(true)
 	else:
 		_feedback_label.text = "✗ %s é desnecessário! O Jahu não pode levar peso extra." % item.item_title
@@ -433,16 +417,17 @@ func _end_round(victory: bool) -> void:
 			item.can_drag = false
 
 	_result_overlay.visible = true
+	var req_list := ", ".join(_current_required_names)
 	if victory:
 		_result_title.text = "PLANEJAMENTO CONCLUÍDO!"
 		_result_title.add_theme_color_override("font_color", Color("#1f571e"))
-		_result_desc.text = "Excelente! Você separou ferramentas, documentos e mapas em %.1f s.\nCom os recursos organizados e sem peso supérfluo, João Ribeiro de Barros e o Jahu estão prontos para iniciar a travessia!" % (ROUND_DURATION - _time_left)
+		_result_desc.text = "Excelente! Você separou os materiais necessários (%s) em %.1f s.\nCom os recursos organizados e sem peso supérfluo, João Ribeiro de Barros e o Jahu estão prontos para iniciar a travessia!" % [req_list, ROUND_DURATION - _time_left]
 		_next_btn.visible = true
 		_retry_btn.visible = false
 	else:
 		_result_title.text = "TEMPO ESGOTADO!"
 		_result_title.add_theme_color_override("font_color", COLOR_CRIMSON)
-		_result_desc.text = "Você colocou %d de 3 itens indispensáveis nos 5 segundos.\nLembre-se: para o voo são necessários Ferramentas, Documentos e Mapas." % _placed_required
+		_result_desc.text = "Você colocou %d de %d materiais necessários nos 5 segundos.\nNesta tentativa, os itens necessários eram: %s.\nTente novamente — novos itens serão sorteados!" % [_placed_required, REQUIRED_COUNT_PER_ROUND, req_list]
 		_next_btn.visible = false
 		_retry_btn.visible = true
 
@@ -457,7 +442,7 @@ func _update_timer_ui() -> void:
 
 
 func _update_count_ui() -> void:
-	_count_label.text = "Itens essenciais no planejamento: %d / %d" % [_placed_required, _required_total]
+	_count_label.text = "Materiais necessários no planejamento: %d / %d" % [_placed_required, REQUIRED_COUNT_PER_ROUND]
 
 
 func _make_button(label_text: String, primary: bool, min_h: int) -> Button:

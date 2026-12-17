@@ -311,7 +311,10 @@ func _build_result_overlay() -> void:
 
 	var next_btn := _make_button("PRÓXIMA MISSÃO >>", true, 48)
 	next_btn.custom_minimum_size = Vector2(240, 48)
-	next_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file(NEXT_MISSION_SCENE))
+	next_btn.pressed.connect(func() -> void:
+		RouteState.setup_flight(2)
+		get_tree().change_scene_to_file(NEXT_MISSION_SCENE)
+	)
 	row.add_child(next_btn)
 
 	var menu_btn := _make_button("VOLTAR AO MENU", false, 48)

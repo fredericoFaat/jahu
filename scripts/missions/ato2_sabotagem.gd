@@ -4,7 +4,7 @@ extends Control
 ## Minijogo de objetos escondidos na oficina + pistas em documentos + priorização de exame.
 
 const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
-const NEXT_MISSION_SCENE := "res://scenes/missions/ato3_alicante.tscn"
+const NEXT_MISSION_SCENE := "res://scenes/game/flight_2d.tscn"
 
 const COLOR_CRIMSON := Color("#7e1f1a")
 const COLOR_CRIMSON_HOVER := Color("#9b2822")
@@ -376,7 +376,10 @@ func _build_result_overlay() -> void:
 
 	var next_btn := _make_button("PRÓXIMA MISSÃO >>", true, 48)
 	next_btn.custom_minimum_size = Vector2(240, 48)
-	next_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file(NEXT_MISSION_SCENE))
+	next_btn.pressed.connect(func() -> void:
+		RouteState.setup_flight(1, "res://scenes/missions/ato3_alicante.tscn", "INICIAR ATO 3 >>")
+		get_tree().change_scene_to_file(NEXT_MISSION_SCENE)
+	)
 	row.add_child(next_btn)
 
 	var menu_btn := _make_button("VOLTAR AO MENU", false, 48)

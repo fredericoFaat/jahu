@@ -4,7 +4,7 @@ extends Control
 ## Minijogo mobile de arrastar objetos essenciais para o planejamento em 5 segundos.
 
 const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
-const NEXT_MISSION_SCENE := "res://scenes/missions/ato2_sabotagem.tscn"
+const NEXT_MISSION_SCENE := "res://scenes/game/flight_2d.tscn"
 const ROUND_DURATION := 5.0
 const REQUIRED_COUNT_PER_ROUND := 3
 const UNNECESSARY_COUNT_PER_ROUND := 3
@@ -308,7 +308,10 @@ func _build_result_overlay() -> void:
 
 	_next_btn = _make_button("PRÓXIMA MISSÃO >>", true, 48)
 	_next_btn.custom_minimum_size = Vector2(240, 48)
-	_next_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file(NEXT_MISSION_SCENE))
+	_next_btn.pressed.connect(func() -> void:
+		RouteState.setup_flight(0, "res://scenes/missions/ato2_sabotagem.tscn", "INICIAR ATO 2 >>")
+		get_tree().change_scene_to_file(NEXT_MISSION_SCENE)
+	)
 	btn_row.add_child(_next_btn)
 
 	var menu_btn := _make_button("VOLTAR AO MENU", false, 44)

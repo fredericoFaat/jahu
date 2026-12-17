@@ -1,7 +1,7 @@
 extends Control
 
 ## ATO 4 — Gibraltar: reparando a aeronave.
-## Minijogo: Reconstrua o sistema (quebra-cabeça mecânico arrastando peças da estante para o esquema).
+## Minijogo: Monte o sistema (baseado em sistemaMecanico.png).
 
 const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const NEXT_FLIGHT_SCENE := "res://scenes/game/flight_2d.tscn"
@@ -13,44 +13,39 @@ const COLOR_GOLD := Color("#d4ae6a")
 const COLOR_INK := Color("#2c1d11")
 const COLOR_CREAM := Color("#f7ebd2")
 
+# Regiões das 4 peças na estante esquerda de res://sistemaMecanico.png (558x308)
 const PARTS_DATA: Array[Dictionary] = [
 	{
-		"id": "tanque",
-		"title": "Tanque Auxiliar",
-		"slot_label": "1. RESERVATÓRIO",
-		"slot_pos": Vector2(542, 206),
-		"tex": "res://assets/art/items/combustivel.jpg"
-	},
-	{
-		"id": "bomba",
-		"title": "Bomba Mecânica",
-		"slot_label": "2. BOMBEAMENTO",
-		"slot_pos": Vector2(782, 206),
-		"tex": "res://assets/art/items/ferramentas.jpg"
-	},
-	{
 		"id": "filtro",
-		"title": "Filtro de Malha",
-		"slot_label": "3. FILTRAGEM",
-		"slot_pos": Vector2(1022, 206),
-		"tex": "res://assets/art/items/bussola.jpg"
+		"title": "Filtro de Ar/Combustível",
+		"atlas": Rect2(34, 62, 82, 54),
+		"slot_label": "1. FILTRO",
+		"slot_pos": Vector2(360, 175)
+	},
+	{
+		"id": "tubo",
+		"title": "Tubo em S",
+		"atlas": Rect2(34, 180, 84, 52),
+		"slot_label": "2. DUTO EM S",
+		"slot_pos": Vector2(590, 260)
 	},
 	{
 		"id": "valvula",
-		"title": "Válvula de Pressão",
-		"slot_label": "4. CONTROLE",
-		"slot_pos": Vector2(782, 416),
-		"tex": "res://assets/art/items/mapas.jpg"
+		"title": "Válvula de Latão",
+		"atlas": Rect2(32, 124, 86, 48),
+		"slot_label": "3. VÁLVULA",
+		"slot_pos": Vector2(820, 240)
 	},
 	{
-		"id": "carburador",
-		"title": "Carburador",
-		"slot_label": "5. MISTURA / MOTOR",
-		"slot_pos": Vector2(542, 416),
-		"tex": "res://assets/art/items/documentos.jpg"
+		"id": "anel",
+		"title": "Anel de Vedação",
+		"atlas": Rect2(34, 240, 84, 48),
+		"slot_label": "4. VEDAÇÃO",
+		"slot_pos": Vector2(820, 470)
 	}
 ]
 
+var _base_tex: Texture2D
 var _installed_count: int = 0
 var _errors: int = 0
 var _parts_layer: Control
@@ -66,35 +61,30 @@ var _result_desc: Label
 func _ready() -> void:
 	randomize()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_load_reference_texture()
 	_build_background()
 	_build_hud()
-	_build_shelf_and_blueprint()
+	_build_shelf_and_schematic()
 	_build_briefing_overlay()
 	_build_result_overlay()
 	_spawn_shelf_parts()
 	_briefing_overlay.visible = true
 
 
-func _build_background() -> void:
-	var bg := TextureRect.new()
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	var tex: Texture2D = null
-	if ResourceLoader.exists("res://assets/art/oficina_bg.jpg"):
-		tex = load("res://assets/art/oficina_bg.jpg") as Texture2D
-	if tex == null:
-		var img := Image.load_from_file(ProjectSettings.globalize_path("res://assets/art/oficina_bg.jpg"))
+func _load_reference_texture() -> void:
+	if ResourceLoader.exists("res://sistemaMecanico.png"):
+		_base_tex = load("res://sistemaMecanico.png") as Texture2D
+	if _base_tex == null:
+		var img := Image.load_from_file(ProjectSettings.globalize_path("res://sistemaMecanico.png"))
 		if img and not img.is_empty():
-			tex = ImageTexture.create_from_image(img)
-	if tex:
-		bg.texture = tex
-	add_child(bg)
+			_base_tex = ImageTexture.create_from_image(img)
 
-	var shade := ColorRect.new()
-	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	shade.color = Color(0.06, 0.05, 0.04, 0.72)
-	add_child(shade)
+
+func _build_background() -> void:
+	var bg := ColorRect.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color("#162936")
+	add_child(bg)
 
 
 func _build_hud() -> void:
@@ -104,7 +94,7 @@ func _build_hud() -> void:
 	top_bar.offset_right = -18
 	top_bar.offset_top = 12
 	top_bar.offset_bottom = 90
-	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color("#24170f"), COLOR_GOLD))
+	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color("#1e313f"), COLOR_GOLD))
 	add_child(top_bar)
 
 	var hbox := HBoxContainer.new()
@@ -121,86 +111,94 @@ func _build_hud() -> void:
 	hbox.add_child(title_box)
 
 	var title := Label.new()
-	title.text = "ATO 4 — GIBRALTAR: REPARANDO A AERONAVE"
+	title.text = "ATO 4 — GIBRALTAR: MINIJOGO MONTE O SISTEMA"
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", COLOR_GOLD)
 	title_box.add_child(title)
 
 	_feedback_label = Label.new()
-	_feedback_label.text = "Arraste as peças novas da estante até suas posições no esquema mecânico."
+	_feedback_label.text = "Arraste as 4 peças novas da estante esquerda para os encaixes amarelos do esquema."
 	_feedback_label.add_theme_font_size_override("font_size", 14)
 	_feedback_label.add_theme_color_override("font_color", COLOR_CREAM)
 	title_box.add_child(_feedback_label)
 
 	_progress_label = Label.new()
-	_progress_label.text = "Peças: 0 / 5"
+	_progress_label.text = "Peças: 0 / 4"
 	_progress_label.add_theme_font_size_override("font_size", 20)
 	_progress_label.add_theme_color_override("font_color", COLOR_GOLD)
 	hbox.add_child(_progress_label)
 
 
-func _build_shelf_and_blueprint() -> void:
-	# Esquerda: Estante de peças novas
+func _build_shelf_and_schematic() -> void:
+	# Estante vertical à esquerda (conforme sistemaMecanico.png)
 	var shelf := PanelContainer.new()
-	shelf.offset_left = 22
+	shelf.offset_left = 20
 	shelf.offset_top = 104
-	shelf.offset_right = 440
-	shelf.offset_bottom = 696
-	shelf.add_theme_stylebox_override("panel", _make_panel_style(Color(0.18, 0.12, 0.08, 0.90), Color("#8a6b42")))
+	shelf.offset_right = 248
+	shelf.offset_bottom = 702
+	shelf.add_theme_stylebox_override("panel", _make_panel_style(Color("#1b2f3d"), Color("#8a6b42")))
 	add_child(shelf)
 
 	var shelf_lbl := Label.new()
-	shelf_lbl.text = "ESTANTE DE PEÇAS NOVAS"
+	shelf_lbl.text = "PEÇAS NOVAS"
 	shelf_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	shelf_lbl.add_theme_font_size_override("font_size", 16)
+	shelf_lbl.add_theme_font_size_override("font_size", 15)
 	shelf_lbl.add_theme_color_override("font_color", COLOR_GOLD)
 	shelf.add_child(shelf_lbl)
 
-	# Direita: Esquema simplificado do conjunto mecânico
-	var bp_panel := PanelContainer.new()
-	bp_panel.offset_left = 462
-	bp_panel.offset_top = 104
-	bp_panel.offset_right = 1258
-	bp_panel.offset_bottom = 696
-	bp_panel.add_theme_stylebox_override("panel", _make_panel_style(Color("#e8d5ae"), COLOR_GOLD))
-	add_child(bp_panel)
+	# Esquema mecânico à direita usando a porção direita de sistemaMecanico.png
+	var schematic_panel := PanelContainer.new()
+	schematic_panel.offset_left = 264
+	schematic_panel.offset_top = 104
+	schematic_panel.offset_right = 1260
+	schematic_panel.offset_bottom = 702
+	schematic_panel.add_theme_stylebox_override("panel", _make_panel_style(Color("#1e2d38"), COLOR_GOLD))
+	add_child(schematic_panel)
+
+	if _base_tex:
+		var atlas := AtlasTexture.new()
+		atlas.atlas = _base_tex
+		atlas.region = Rect2(138, 42, 416, 262)
+		var tex_rect := TextureRect.new()
+		tex_rect.texture = atlas
+		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		tex_rect.modulate = Color(1, 1, 1, 0.78)
+		schematic_panel.add_child(tex_rect)
 
 	var bp_overlay := BlueprintOverlay.new()
 	bp_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bp_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bp_panel.add_child(bp_overlay)
+	add_child(bp_overlay)
 
-	var bp_title := Label.new()
-	bp_title.text = "ESQUEMA SIMPLIFICADO — SISTEMA DE ALIMENTAÇÃO S.55"
-	bp_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	bp_title.add_theme_font_size_override("font_size", 18)
-	bp_title.add_theme_color_override("font_color", COLOR_CRIMSON)
-	bp_panel.add_child(bp_title)
-
-	# Camada de encaixes e peças arrastáveis
 	_parts_layer = Control.new()
 	_parts_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_parts_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_parts_layer)
 
+	var rects_for_overlay: Array[Rect2] = []
 	for p in PARTS_DATA:
+		var slot_pos: Vector2 = p["slot_pos"]
+		var slot_size := Vector2(156, 134)
 		var slot := PanelContainer.new()
-		slot.position = p["slot_pos"]
-		slot.custom_minimum_size = Vector2(156, 156)
+		slot.position = slot_pos
+		slot.custom_minimum_size = slot_size
 		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		slot.add_theme_stylebox_override("panel", _make_panel_style(Color(0.2, 0.3, 0.4, 0.16), Color("#3b556e")))
+		slot.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.11, 0.14, 0.82), Color("#f4c842")))
 		_parts_layer.add_child(slot)
 
 		var lbl := Label.new()
 		lbl.text = p["slot_label"]
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		lbl.add_theme_font_size_override("font_size", 13)
-		lbl.add_theme_color_override("font_color", COLOR_INK)
+		lbl.add_theme_font_size_override("font_size", 14)
+		lbl.add_theme_color_override("font_color", Color("#f4c842"))
 		slot.add_child(lbl)
 
 		_slots[p["id"]] = slot
+		rects_for_overlay.append(Rect2(slot_pos, slot_size))
+
+	bp_overlay.slot_rects = rects_for_overlay
 
 
 func _build_briefing_overlay() -> void:
@@ -231,7 +229,7 @@ func _build_briefing_overlay() -> void:
 	vbox.add_child(h)
 
 	var story := Label.new()
-	story.text = "Ao chegar a Gibraltar, o sistema mecânico de alimentação do Jahu precisa de revisão completa antes da travessia oceânica. As peças novas chegaram à oficina e aguardam instalação."
+	story.text = "Ao chegar a Gibraltar, o conjunto mecânico do Jahu precisa ser reconstruído antes da travessia pelo Atlântico. As peças novas aguardam na estante."
 	story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	story.add_theme_font_size_override("font_size", 16)
 	story.add_theme_color_override("font_color", COLOR_INK)
@@ -242,7 +240,7 @@ func _build_briefing_overlay() -> void:
 	vbox.add_child(rules)
 
 	var rules_lbl := Label.new()
-	rules_lbl.text = "MINIJOGO — RECONSTRUA O SISTEMA:\n• As 5 peças novas estão na ESTANTE à esquerda.\n• Arraste cada peça até sua respectiva posição no ESQUEMA SIMPLIFICADO à direita para concluir a inspeção!"
+	rules_lbl.text = "MINIJOGO — MONTE O SISTEMA:\n• Arraste as 4 peças novas (Filtro, Tubo em S, Válvula e Anel de Vedação) da estante à esquerda até os encaixes pontilhados amarelos no esquema à direita."
 	rules_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rules_lbl.add_theme_font_size_override("font_size", 15)
 	rules_lbl.add_theme_color_override("font_color", COLOR_INK)
@@ -313,25 +311,25 @@ func _spawn_shelf_parts() -> void:
 	var shuffled := PARTS_DATA.duplicate()
 	shuffled.shuffle()
 
-	var shelf_positions: Array[Vector2] = [
-		Vector2(56, 158),
-		Vector2(246, 158),
-		Vector2(56, 336),
-		Vector2(246, 336),
-		Vector2(150, 514)
-	]
-
 	for i in range(shuffled.size()):
 		var p: Dictionary = shuffled[i]
+		var atlas: AtlasTexture = null
+		if _base_tex:
+			atlas = AtlasTexture.new()
+			atlas.atlas = _base_tex
+			atlas.region = p["atlas"]
+
 		var item := DraggableItem.new()
 		item.setup({
 			"id": p["id"],
 			"title": p["title"],
 			"required": true,
-			"texture": p["tex"]
+			"texture_res": atlas
 		})
-		item.position = shelf_positions[i]
-		item.home_position = shelf_positions[i]
+		item.custom_minimum_size = Vector2(156, 130)
+		var pos := Vector2(56.0, 140.0 + float(i) * 140.0)
+		item.position = pos
+		item.home_position = pos
 		item.can_drag = true
 		item.drag_ended.connect(_on_part_dropped)
 		_parts_layer.add_child(item)
@@ -347,16 +345,16 @@ func _on_part_dropped(item: DraggableItem, drop_pos: Vector2) -> void:
 		var tw := create_tween()
 		tw.tween_property(item, "position", target_slot.position, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		_installed_count += 1
-		_progress_label.text = "Peças: %d / 5" % _installed_count
-		_feedback_label.text = "✓ %s instalado corretamente no esquema!" % item.item_title
+		_progress_label.text = "Peças: %d / 4" % _installed_count
+		_feedback_label.text = "✓ %s instalado corretamente no sistema!" % item.item_title
 		_feedback_label.add_theme_color_override("font_color", Color("#74e379"))
 
 		if _installed_count >= PARTS_DATA.size():
-			_result_desc.text = "Inspeção concluída! Todas as 5 peças novas foram instaladas no conjunto mecânico de Gibraltar.\nO Jahu está pronto para voar até Las Palmas!\n(Tentativas incorretas: %d)" % _errors
+			_result_desc.text = "Inspeção concluída! Todas as 4 peças foram instaladas no sistema mecânico de Gibraltar.\nO Jahu está pronto para voar até Las Palmas!\n(Tentativas incorretas: %d)" % _errors
 			_result_overlay.visible = true
 	else:
 		_errors += 1
-		_feedback_label.text = "✗ Posição incorreta! Encaixe '%s' no ponto correspondente do esquema." % item.item_title
+		_feedback_label.text = "✗ Posição incorreta! Encaixe '%s' no local correspondente do esquema." % item.item_title
 		_feedback_label.add_theme_color_override("font_color", Color("#ffb3ad"))
 		item.return_home()
 

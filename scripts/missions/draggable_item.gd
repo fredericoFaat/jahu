@@ -43,7 +43,9 @@ func setup(data: Dictionary) -> void:
 	_icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_icon_rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var tex := load(data["texture"]) as Texture2D
+	var tex: Texture2D = data.get("texture_res", null) as Texture2D
+	if tex == null and data.has("texture"):
+		tex = load(data["texture"]) as Texture2D
 	if tex:
 		_icon_rect.texture = tex
 	vbox.add_child(_icon_rect)

@@ -22,6 +22,8 @@ var _propeller_front: Polygon2D
 var _propeller_rear: Polygon2D
 var _route_map: SideRouteMap
 var _waves_layer: Node2D
+var _coast_layer: Node2D
+var _ground_layer: Node2D
 var _obstacles_layer: Node2D
 var _port_marker: Node2D
 
@@ -72,8 +74,8 @@ func _process(delta: float) -> void:
 	if is_instance_valid(_propeller_rear):
 		_propeller_rear.scale.y = -prop_scale
 
-	# Ondas rolando para trás (sensação de voo para frente)
-	_scroll_waves(delta)
+	# Cenário rolando para trás (sensação de voo para frente)
+	_scroll_scenery(delta)
 
 	if _invuln_timer > 0.0:
 		_invuln_timer -= delta
@@ -143,7 +145,20 @@ func _start_auto_landing() -> void:
 	_clear_obstacles()
 
 
+func _get_scenery_mode(leg: int) -> String:
+	# 0: Gênova->Alicante, 6..8: Natal->Recife->Salvador->Santos => oceano + continente na lateral
+	if leg == 0 or (leg >= 6 and leg <= 8):
+		return "ocean_with_coast"
+	# 1: Alicante->Gibraltar, 9: Santos->São Paulo => continente embaixo no lugar do oceano
+	if leg == 1 or leg == 9:
+		return "continent_below"
+	# 2..5: Gibraltar->Las Palmas->Santiago->Fernando de Noronha->Natal => oceano aberto
+	return "open_ocean"
+
+
 func _build_sky_and_ocean() -> void:
+	var mode := _get_scenery_mode(RouteState.current_leg)
+
 	var sky := ColorRect.new()
 	sky.color = Color("#1e5263")
 	sky.size = Vector2(1280, WATER_Y)
@@ -155,31 +170,78 @@ func _build_sky_and_ocean() -> void:
 	horizon.size = Vector2(1280, 70)
 	add_child(horizon)
 
-	var ocean := ColorRect.new()
-	ocean.color = Color("#0f3342")
-	ocean.position = Vector2(0, WATER_Y)
-	ocean.size = Vector2(1280, 720.0 - WATER_Y)
-	add_child(ocean)
-
-	_waves_layer = Node2D.new()
-	add_child(_waves_layer)
-	for i in range(18):
-		var wave := Polygon2D.new()
-		wave.color = Color("#4d8fa0")
-		wave.polygon = PackedVector2Array([
-			Vector2(-32, 0), Vector2(0, -6), Vector2(32, 0), Vector2(0, 3)
+	# Continente na lateral (horizonte) para Gênova->Alicante e Natal->Santos
+	_coast_layer = Node2D.new()
+	_coast_layer.visible = (mode == "ocean_with_coast")
+	add_child(_coast_layer)
+	for i in range(10):
+		var hill := Polygon2D.new()
+		var h := 46.0 + float((i * 19) % 44)
+		hill.color = Color("#5b5e3f") if i % 2 == 0 else Color("#6f6845")
+		hill.polygon = PackedVector2Array([
+			Vector2(-110, 0), Vector2(-45, -h), Vector2(35, -h * 0.78), Vector2(115, 0)
 		])
-		wave.position = Vector2(i * 80.0, WATER_Y + 12.0 + float(i % 3) * 18.0)
-		_waves_layer.add_child(wave)
+		hill.position = Vector2(i * 170.0, WATER_Y)
+		_coast_layer.add_child(hill)
+
+	# Base inferior: continente (solo) OU oceano
+	if mode == "continent_below":
+		var ground := ColorRect.new()
+		ground.color = Color("#4a5d32")
+		ground.position = Vector2(0, WATER_Y)
+		ground.size = Vector2(1280, 720.0 - WATER_Y)
+		add_child(ground)
+
+		_ground_layer = Node2D.new()
+		add_child(_ground_layer)
+		for i in range(14):
+			var ridge := Polygon2D.new()
+			var rh := 24.0 + float((i * 13) % 28)
+			ridge.color = Color("#3b4d27") if i % 2 == 0 else Color("#5e6d3d")
+			ridge.polygon = PackedVector2Array([
+				Vector2(-75, 0), Vector2(-10, -rh), Vector2(75, 0)
+			])
+			ridge.position = Vector2(i * 115.0, WATER_Y + 6.0)
+			_ground_layer.add_child(ridge)
+	else:
+		var ocean := ColorRect.new()
+		ocean.color = Color("#0f3342")
+		ocean.position = Vector2(0, WATER_Y)
+		ocean.size = Vector2(1280, 720.0 - WATER_Y)
+		add_child(ocean)
+
+		_waves_layer = Node2D.new()
+		add_child(_waves_layer)
+		for i in range(18):
+			var wave := Polygon2D.new()
+			wave.color = Color("#4d8fa0")
+			wave.polygon = PackedVector2Array([
+				Vector2(-32, 0), Vector2(0, -6), Vector2(32, 0), Vector2(0, 3)
+			])
+			wave.position = Vector2(i * 80.0, WATER_Y + 12.0 + float(i % 3) * 18.0)
+			_waves_layer.add_child(wave)
 
 
-func _scroll_waves(delta: float) -> void:
+func _scroll_scenery(delta: float) -> void:
 	var speed := FORWARD_SPEED * (0.45 if _landing else 1.0)
-	for child in _waves_layer.get_children():
-		var w := child as Node2D
-		w.position.x -= speed * delta
-		if w.position.x < -50.0:
-			w.position.x += 18.0 * 80.0
+	if is_instance_valid(_coast_layer) and _coast_layer.visible:
+		for child in _coast_layer.get_children():
+			var h := child as Node2D
+			h.position.x -= speed * 0.35 * delta
+			if h.position.x < -140.0:
+				h.position.x += 10.0 * 170.0
+	if is_instance_valid(_ground_layer):
+		for child in _ground_layer.get_children():
+			var r := child as Node2D
+			r.position.x -= speed * delta
+			if r.position.x < -90.0:
+				r.position.x += 14.0 * 115.0
+	if is_instance_valid(_waves_layer):
+		for child in _waves_layer.get_children():
+			var w := child as Node2D
+			w.position.x -= speed * delta
+			if w.position.x < -50.0:
+				w.position.x += 18.0 * 80.0
 
 
 func _build_port_marker() -> void:

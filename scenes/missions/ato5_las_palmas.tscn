@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://deflwss0aib2v"]
+
+[ext_resource type="Script" uid="uid://c4ycbmwupkmig" path="res://scripts/missions/ato5_las_palmas.gd" id="1_4j1rh"]
+
+[node name="Ato5LasPalmas" type="Control" unique_id=905301067]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_4j1rh")

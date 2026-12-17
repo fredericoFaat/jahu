@@ -298,7 +298,7 @@ func _build_result_overlay() -> void:
 	var next_btn := _make_button("DECOLAR PARA LAS PALMAS >>", true, 48)
 	next_btn.custom_minimum_size = Vector2(280, 48)
 	next_btn.pressed.connect(func() -> void:
-		RouteState.setup_flight(2)
+		RouteState.setup_flight(2, "res://scenes/missions/ato5_las_palmas.tscn", "INICIAR ATO 5: LAS PALMAS >>")
 		get_tree().change_scene_to_file(NEXT_FLIGHT_SCENE)
 	)
 	row.add_child(next_btn)

@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://cc5vjflhgtuig"]
+
+[ext_resource type="Script" uid="uid://dye1524c32ur4" path="res://scripts/game/flight_2d.gd" id="1_fj0hm"]
+
+[node name="Flight2D" type="Node2D" unique_id=827374096]
+script = ExtResource("1_fj0hm")

@@ -18,7 +18,8 @@ const MAX_INTEGRITY := 3
 const OBSTACLE_TYPES := ["cloud", "bird", "balloon", "plane"]
 
 var _plane: Node2D
-var _propeller: Polygon2D
+var _propeller_front: Polygon2D
+var _propeller_rear: Polygon2D
 var _route_map: SideRouteMap
 var _waves_layer: Node2D
 var _obstacles_layer: Node2D
@@ -64,9 +65,12 @@ func _process(delta: float) -> void:
 	if _finished:
 		return
 
-	# Hélice girando sempre durante o voo/pouso
-	if is_instance_valid(_propeller):
-		_propeller.scale.y = sin(Time.get_ticks_msec() * 0.04)
+	# Hélices (dianteira e traseira) girando sempre durante o voo/pouso
+	var prop_scale := sin(Time.get_ticks_msec() * 0.045)
+	if is_instance_valid(_propeller_front):
+		_propeller_front.scale.y = prop_scale
+	if is_instance_valid(_propeller_rear):
+		_propeller_rear.scale.y = -prop_scale
 
 	# Ondas rolando para trás (sensação de voo para frente)
 	_scroll_waves(delta)
@@ -212,43 +216,121 @@ func _build_jahu_plane() -> void:
 	_plane.position = Vector2(PLANE_X, 340.0)
 	add_child(_plane)
 
-	# Casco duplo estilo Savoia-Marchetti S.55
+	const JAHU_RED := Color("#c92b1d")
+	const JAHU_RED_DARK := Color("#991e14")
+	const HULL_NAVY := Color("#1b2632")
+	const STRUT_SILVER := Color("#b8c0c8")
+
+	# Longarinas traseiras (twin-boom) ligando a asa à cauda
+	var boom_top := Polygon2D.new()
+	boom_top.color = JAHU_RED
+	boom_top.polygon = PackedVector2Array([
+		Vector2(-10, -10), Vector2(-78, -22), Vector2(-78, -19), Vector2(-10, -6)
+	])
+	_plane.add_child(boom_top)
+
+	var boom_bot := Polygon2D.new()
+	boom_bot.color = JAHU_RED_DARK
+	boom_bot.polygon = PackedVector2Array([
+		Vector2(-14, 2), Vector2(-78, -18), Vector2(-78, -15), Vector2(-14, 6)
+	])
+	_plane.add_child(boom_bot)
+
+	# Estabilizador horizontal e lemes verticais característicos do S.55
+	var tail_h := Polygon2D.new()
+	tail_h.color = JAHU_RED_DARK
+	tail_h.polygon = PackedVector2Array([
+		Vector2(-88, -18), Vector2(-66, -18), Vector2(-68, -14), Vector2(-90, -14)
+	])
+	_plane.add_child(tail_h)
+
+	var tail_fin := Polygon2D.new()
+	tail_fin.color = JAHU_RED
+	tail_fin.polygon = PackedVector2Array([
+		Vector2(-86, -18), Vector2(-68, -18), Vector2(-70, -40), Vector2(-80, -42), Vector2(-86, -30)
+	])
+	_plane.add_child(tail_fin)
+
+	# Casco duplo vermelho com fundo azul-marinho e faixa branca (jahu1.png)
 	var hull := Polygon2D.new()
-	hull.color = Color("#efe0c1")
+	hull.color = JAHU_RED
 	hull.polygon = PackedVector2Array([
-		Vector2(-52, 8), Vector2(46, 8), Vector2(58, -1),
-		Vector2(24, -10), Vector2(-42, -8)
+		Vector2(-32, 8), Vector2(46, 8), Vector2(56, 0),
+		Vector2(48, -10), Vector2(18, -12), Vector2(-26, -6)
 	])
 	_plane.add_child(hull)
 
-	var bottom := Polygon2D.new()
-	bottom.color = Color("#244c63")
-	bottom.polygon = PackedVector2Array([
-		Vector2(-50, 8), Vector2(46, 8), Vector2(40, 14), Vector2(-44, 14)
+	var hull_bottom := Polygon2D.new()
+	hull_bottom.color = HULL_NAVY
+	hull_bottom.polygon = PackedVector2Array([
+		Vector2(-30, 8), Vector2(46, 8), Vector2(40, 15), Vector2(-24, 15)
 	])
-	_plane.add_child(bottom)
+	_plane.add_child(hull_bottom)
 
+	var trim := Polygon2D.new()
+	trim.color = Color("#f2eae0")
+	trim.polygon = PackedVector2Array([
+		Vector2(-28, 6), Vector2(47, 6), Vector2(46, 8), Vector2(-30, 8)
+	])
+	_plane.add_child(trim)
+
+	# Asa central espessa vermelha
 	var wing := Polygon2D.new()
-	wing.color = Color("#cbb386")
+	wing.color = JAHU_RED
 	wing.polygon = PackedVector2Array([
-		Vector2(-22, -12), Vector2(26, -12), Vector2(18, -20), Vector2(-16, -20)
+		Vector2(-18, -8), Vector2(28, -8), Vector2(24, -17), Vector2(-14, -16)
 	])
 	_plane.add_child(wing)
 
+	# Cabine aberta com os dois pilotos
+	for px in [10.0, 18.0]:
+		var helmet := Polygon2D.new()
+		helmet.color = Color("#5a3e28")
+		helmet.polygon = _circle_poly(3.5, 8)
+		helmet.position = Vector2(px, -17)
+		_plane.add_child(helmet)
+
+	# Montantes em V sustentando o motor superior
+	for x_pair in [[2.0, 6.0], [18.0, 14.0]]:
+		var strut := Polygon2D.new()
+		strut.color = STRUT_SILVER
+		strut.polygon = PackedVector2Array([
+			Vector2(x_pair[0] - 1.5, -16), Vector2(x_pair[0] + 1.5, -16),
+			Vector2(x_pair[1] + 1.5, -34), Vector2(x_pair[1] - 1.5, -34)
+		])
+		_plane.add_child(strut)
+
+	# Motor duplo em tandem acima da asa (prata com frente dourada)
 	var engine := Polygon2D.new()
-	engine.color = Color("#5b4632")
+	engine.color = Color("#aeb6bf")
 	engine.polygon = PackedVector2Array([
-		Vector2(-10, -28), Vector2(16, -28), Vector2(16, -20), Vector2(-10, -20)
+		Vector2(-12, -43), Vector2(26, -43), Vector2(26, -33), Vector2(-12, -33)
 	])
 	_plane.add_child(engine)
 
-	_propeller = Polygon2D.new()
-	_propeller.color = Color("#d4ae6a")
-	_propeller.position = Vector2(18, -24)
-	_propeller.polygon = PackedVector2Array([
-		Vector2(-2, -14), Vector2(2, -14), Vector2(2, 14), Vector2(-2, 14)
+	var radiator := Polygon2D.new()
+	radiator.color = Color("#d4ae6a")
+	radiator.polygon = PackedVector2Array([
+		Vector2(24, -43), Vector2(30, -41), Vector2(30, -35), Vector2(24, -33)
 	])
-	_plane.add_child(_propeller)
+	_plane.add_child(radiator)
+
+	# Hélices dianteira e traseira
+	_propeller_front = Polygon2D.new()
+	_propeller_front.color = Color("#e8dcc2")
+	_propeller_front.position = Vector2(31, -38)
+	_propeller_front.polygon = PackedVector2Array([
+		Vector2(-2, -16), Vector2(2, -16), Vector2(2, 16), Vector2(-2, 16)
+	])
+	_plane.add_child(_propeller_front)
+
+	_propeller_rear = Polygon2D.new()
+	_propeller_rear.color = Color("#e8dcc2")
+	_propeller_rear.position = Vector2(-14, -38)
+	_propeller_rear.polygon = PackedVector2Array([
+		Vector2(-2, -15), Vector2(2, -15), Vector2(2, 15), Vector2(-2, 15)
+	])
+	_plane.add_child(_propeller_rear)
 
 
 func _spawn_obstacle() -> void:

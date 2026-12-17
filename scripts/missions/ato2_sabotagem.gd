@@ -374,11 +374,10 @@ func _build_result_overlay() -> void:
 	row.add_theme_constant_override("separation", 16)
 	vbox.add_child(row)
 
-	var next_btn := _make_button("PRÓXIMA MISSÃO >>", true, 48)
-	next_btn.custom_minimum_size = Vector2(240, 48)
+	var next_btn := _make_button("SEGUIR: PROCESSO DE LIBERAÇÃO >>", true, 48)
+	next_btn.custom_minimum_size = Vector2(300, 48)
 	next_btn.pressed.connect(func() -> void:
-		RouteState.setup_flight(1, "res://scenes/missions/ato3_alicante.tscn", "INICIAR ATO 3 >>")
-		get_tree().change_scene_to_file(NEXT_MISSION_SCENE)
+		get_tree().change_scene_to_file("res://scenes/missions/ato3_alicante.tscn")
 	)
 	row.add_child(next_btn)
 

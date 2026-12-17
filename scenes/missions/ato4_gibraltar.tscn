@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://b8ujqbsfofxk1"]
+
+[ext_resource type="Script" uid="uid://dk1jrraahxn5o" path="res://scripts/missions/ato4_gibraltar.gd" id="1_a7s5u"]
+
+[node name="Ato4Gibraltar" type="Control" unique_id=720086520]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_a7s5u")

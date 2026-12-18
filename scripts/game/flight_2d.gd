@@ -25,6 +25,7 @@ var _waves_layer: Node2D
 var _coast_layer: Node2D
 var _ground_layer: Node2D
 var _obstacles_layer: Node2D
+var _smoke_layer: Node2D
 var _port_marker: Node2D
 
 var _distance: float = 0.0
@@ -32,6 +33,9 @@ var _vel_y: float = 0.0
 var _integrity: int = MAX_INTEGRITY
 var _invuln_timer: float = 0.0
 var _spawn_timer: float = 1.1
+var _smoke_timer: float = 0.0
+var _smoke_started: bool = false
+var _smoke_particles: Array[Dictionary] = []
 
 var _touch_up: bool = false
 var _touch_down: bool = false
@@ -50,6 +54,11 @@ var _result_desc: Label
 var _action_btn: Button
 var _retry_btn: Button
 
+var _arrival_banner: PanelContainer
+var _arrival_title: Label
+var _arrival_desc: Label
+var _arrival_action_btn: Button
+
 
 func _ready() -> void:
 	randomize()
@@ -57,6 +66,8 @@ func _ready() -> void:
 	_build_port_marker()
 	_obstacles_layer = Node2D.new()
 	add_child(_obstacles_layer)
+	_smoke_layer = Node2D.new()
+	add_child(_smoke_layer)
 	_build_jahu_plane()
 	_build_hud()
 	_build_result_overlay()
@@ -76,6 +87,7 @@ func _process(delta: float) -> void:
 
 	# Cenário rolando para trás (sensação de voo para frente)
 	_scroll_scenery(delta)
+	_update_smoke(delta)
 
 	if _invuln_timer > 0.0:
 		_invuln_timer -= delta
@@ -84,6 +96,8 @@ func _process(delta: float) -> void:
 		_plane.modulate.a = 1.0
 
 	if _landing:
+		if _smoke_started:
+			_emit_black_smoke(delta)
 		_process_auto_landing(delta)
 		return
 
@@ -94,6 +108,14 @@ func _process(delta: float) -> void:
 	_distance += FORWARD_SPEED * delta
 	var progress := clampf(_distance / LEG_DISTANCE, 0.0, 1.0)
 	_route_map.set_flight_progress(RouteState.current_leg, progress)
+
+	# Entre Gênova e Alicante (leg 0), na metade do percurso o motor começa a soltar fumaça preta
+	if RouteState.current_leg == 0 and progress >= 0.5:
+		if not _smoke_started:
+			_smoke_started = true
+			_status_label.text = "⚠ MOTOR SOLTANDO FUMAÇA PRETA! Mantenha o controle até Alicante!"
+			_status_label.add_theme_color_override("font_color", Color("#ffd180"))
+		_emit_black_smoke(delta)
 
 	# Controle vertical com as setas (Cima / Baixo) ou botões touch
 	var input_y := Input.get_axis("ui_up", "ui_down")
@@ -156,19 +178,47 @@ func _get_scenery_mode(leg: int) -> String:
 	return "open_ocean"
 
 
+func _is_night_leg() -> bool:
+	# Trecho 2: Gibraltar -> Las Palmas ocorre à noite
+	return RouteState.current_leg == 2
+
+
 func _build_sky_and_ocean() -> void:
 	var mode := _get_scenery_mode(RouteState.current_leg)
+	var is_night := _is_night_leg()
 
 	var sky := ColorRect.new()
-	sky.color = Color("#1e5263")
+	sky.color = Color("#071124") if is_night else Color("#1e5263")
 	sky.size = Vector2(1280, WATER_Y)
 	add_child(sky)
 
 	var horizon := ColorRect.new()
-	horizon.color = Color("#3a7580")
+	horizon.color = Color("#11223d") if is_night else Color("#3a7580")
 	horizon.position = Vector2(0, WATER_Y - 70)
 	horizon.size = Vector2(1280, 70)
 	add_child(horizon)
+
+	if is_night:
+		# Céu estrelado e lua cheia para a travessia noturna Gibraltar -> Las Palmas
+		for i in range(65):
+			var star := Polygon2D.new()
+			var r := 1.2 + float(i % 3) * 0.65
+			star.color = Color(0.95, 0.96, 1.0, 0.55 + float((i * 17) % 45) * 0.01)
+			star.polygon = _circle_poly(r, 6)
+			star.position = Vector2(float((i * 197 + 43) % 1250) + 15.0, float((i * 89 + 25) % 390) + 128.0)
+			add_child(star)
+
+		var moon_halo := Polygon2D.new()
+		moon_halo.color = Color(0.88, 0.92, 1.0, 0.14)
+		moon_halo.polygon = _circle_poly(56.0, 24)
+		moon_halo.position = Vector2(1070, 210)
+		add_child(moon_halo)
+
+		var moon := Polygon2D.new()
+		moon.color = Color("#f4efd6")
+		moon.polygon = _circle_poly(30.0, 24)
+		moon.position = Vector2(1070, 210)
+		add_child(moon)
 
 	# Continente na lateral (horizonte) para Gênova->Alicante e Natal->Santos
 	_coast_layer = Node2D.new()
@@ -205,16 +255,26 @@ func _build_sky_and_ocean() -> void:
 			_ground_layer.add_child(ridge)
 	else:
 		var ocean := ColorRect.new()
-		ocean.color = Color("#0f3342")
+		ocean.color = Color("#040e1a") if is_night else Color("#0f3342")
 		ocean.position = Vector2(0, WATER_Y)
 		ocean.size = Vector2(1280, 720.0 - WATER_Y)
 		add_child(ocean)
+
+		if is_night:
+			# Reflexo sutil da lua no mar noturno
+			var moon_ref := Polygon2D.new()
+			moon_ref.color = Color(0.85, 0.90, 1.0, 0.12)
+			moon_ref.polygon = PackedVector2Array([
+				Vector2(1025, WATER_Y + 4), Vector2(1115, WATER_Y + 4),
+				Vector2(1155, 720), Vector2(985, 720)
+			])
+			add_child(moon_ref)
 
 		_waves_layer = Node2D.new()
 		add_child(_waves_layer)
 		for i in range(18):
 			var wave := Polygon2D.new()
-			wave.color = Color("#4d8fa0")
+			wave.color = Color("#244563") if is_night else Color("#4d8fa0")
 			wave.polygon = PackedVector2Array([
 				Vector2(-32, 0), Vector2(0, -6), Vector2(32, 0), Vector2(0, 3)
 			])
@@ -394,6 +454,67 @@ func _build_jahu_plane() -> void:
 	])
 	_plane.add_child(_propeller_rear)
 
+	if _is_night_leg():
+		# Farol de navegação frontal aceso durante o voo noturno
+		var headlight := Polygon2D.new()
+		headlight.color = Color(1.0, 0.95, 0.70, 0.18)
+		headlight.polygon = PackedVector2Array([
+			Vector2(54, -2), Vector2(210, -46), Vector2(210, 36)
+		])
+		_plane.add_child(headlight)
+
+
+func _emit_black_smoke(delta: float) -> void:
+	_smoke_timer -= delta
+	if _smoke_timer > 0.0:
+		return
+	_smoke_timer = 0.045
+
+	var exhaust_local := Vector2(-14.0, -39.0)
+	var exhaust_pos := _plane.position + exhaust_local.rotated(_plane.rotation)
+	var puff := Polygon2D.new()
+	var base_r := randf_range(7.0, 11.5)
+	var shade := randf_range(0.05, 0.14)
+	puff.color = Color(shade, shade, shade + 0.01, 0.88)
+	puff.polygon = _circle_poly(base_r, 10)
+	puff.position = exhaust_pos + Vector2(randf_range(-4.0, 2.0), randf_range(-3.0, 3.0))
+	_smoke_layer.add_child(puff)
+
+	_smoke_particles.append({
+		"node": puff,
+		"age": 0.0,
+		"lifetime": randf_range(0.85, 1.25),
+		"vx": -FORWARD_SPEED * randf_range(0.68, 0.88),
+		"vy": randf_range(-28.0, -8.0)
+	})
+
+
+func _update_smoke(delta: float) -> void:
+	var to_remove: Array[int] = []
+	for i in range(_smoke_particles.size()):
+		var p: Dictionary = _smoke_particles[i]
+		p["age"] = float(p["age"]) + delta
+		var age: float = p["age"]
+		var life: float = p["lifetime"]
+		var n: Polygon2D = p["node"]
+		if age >= life or not is_instance_valid(n):
+			to_remove.append(i)
+			continue
+		var t := age / life
+		n.position.x += float(p["vx"]) * delta
+		n.position.y += float(p["vy"]) * delta
+		var s := lerpf(1.0, 2.7, t)
+		n.scale = Vector2(s, s)
+		n.modulate.a = 1.0 - t
+
+	for idx in range(to_remove.size() - 1, -1, -1):
+		var rem_idx := to_remove[idx]
+		if rem_idx < _smoke_particles.size():
+			var rem_node: Node2D = _smoke_particles[rem_idx]["node"]
+			if is_instance_valid(rem_node):
+				rem_node.queue_free()
+			_smoke_particles.remove_at(rem_idx)
+
 
 func _spawn_obstacle() -> void:
 	var kind: String = OBSTACLE_TYPES[randi() % OBSTACLE_TYPES.size()]
@@ -410,7 +531,7 @@ func _spawn_obstacle() -> void:
 			speed = FORWARD_SPEED * 0.9
 			for offset in [Vector2(-18, 4), Vector2(0, -10), Vector2(20, 4)]:
 				var puff := Polygon2D.new()
-				puff.color = Color("#cad6dc")
+				puff.color = Color("#4a5c70") if _is_night_leg() else Color("#cad6dc")
 				puff.polygon = _circle_poly(22.0, 10)
 				puff.position = offset
 				node.add_child(puff)
@@ -621,30 +742,78 @@ func _build_result_overlay() -> void:
 	menu_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file(MENU_SCENE))
 	vbox.add_child(menu_btn)
 
+	# Faixa inferior de pouso/conclusão com sucesso (sem sombreamento, mantendo o voo e mapa visíveis)
+	_arrival_banner = PanelContainer.new()
+	_arrival_banner.anchor_left = 0.0
+	_arrival_banner.anchor_right = 1.0
+	_arrival_banner.anchor_top = 1.0
+	_arrival_banner.anchor_bottom = 1.0
+	_arrival_banner.offset_left = 18
+	_arrival_banner.offset_right = -18
+	_arrival_banner.offset_top = -124
+	_arrival_banner.offset_bottom = -14
+	_arrival_banner.visible = false
+	_arrival_banner.add_theme_stylebox_override("panel", _make_panel_style(Color("#efe0c1"), Color("#d4ae6a")))
+	ui.add_child(_arrival_banner)
+
+	var banner_hbox := HBoxContainer.new()
+	banner_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	banner_hbox.add_theme_constant_override("separation", 18)
+	_arrival_banner.add_child(banner_hbox)
+
+	var banner_text := VBoxContainer.new()
+	banner_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	banner_text.alignment = BoxContainer.ALIGNMENT_CENTER
+	banner_text.add_theme_constant_override("separation", 4)
+	banner_hbox.add_child(banner_text)
+
+	_arrival_title = Label.new()
+	_arrival_title.add_theme_font_size_override("font_size", 20)
+	_arrival_title.add_theme_color_override("font_color", Color("#1f571e"))
+	banner_text.add_child(_arrival_title)
+
+	_arrival_desc = Label.new()
+	_arrival_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_arrival_desc.add_theme_font_size_override("font_size", 14)
+	_arrival_desc.add_theme_color_override("font_color", Color("#2c1d11"))
+	banner_text.add_child(_arrival_desc)
+
+	_arrival_action_btn = _make_button("CONTINUAR >>", true, 46)
+	_arrival_action_btn.custom_minimum_size = Vector2(260, 46)
+	_arrival_action_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_arrival_action_btn.pressed.connect(_on_continue_pressed)
+	banner_hbox.add_child(_arrival_action_btn)
+
+	var banner_menu := _make_button("MENU", false, 46)
+	banner_menu.custom_minimum_size = Vector2(120, 46)
+	banner_menu.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	banner_menu.pressed.connect(func() -> void: get_tree().change_scene_to_file(MENU_SCENE))
+	banner_hbox.add_child(banner_menu)
+
 
 func _show_arrival_panel() -> void:
-	_result_overlay.visible = true
+	_result_overlay.visible = false
+	_arrival_banner.visible = true
 	var dest := RouteState.get_destination()
-	_result_title.text = "POUSO EM %s!" % dest.to_upper()
-	_result_title.add_theme_color_override("font_color", Color("#1f571e"))
-	_retry_btn.visible = false
+	_arrival_title.text = "✓ POUSO EM %s!" % dest.to_upper()
 
 	if RouteState.next_mission_scene != "":
-		_result_desc.text = "O Jahu pousou com segurança em %s.\nPrepare-se para a próxima etapa da expedição!" % dest
-		_action_btn.text = RouteState.next_mission_label if RouteState.next_mission_label != "" else "PRÓXIMA MISSÃO >>"
-		_action_btn.visible = true
+		_arrival_desc.text = "O Jahu pousou com segurança em %s. Prepare-se para a próxima etapa da expedição!" % dest
+		_arrival_action_btn.text = RouteState.next_mission_label if RouteState.next_mission_label != "" else "PRÓXIMA MISSÃO >>"
+		_arrival_action_btn.visible = true
 	elif RouteState.has_more_legs():
 		var next_dest := RouteState.STOPS[RouteState.current_leg + 2]
-		_result_desc.text = "Escala concluída em %s!\nDecole novamente rumo a %s." % [dest, next_dest]
-		_action_btn.text = "DECOLAR PARA %s >>" % next_dest.to_upper()
-		_action_btn.visible = true
+		_arrival_desc.text = "Escala concluída em %s! Decole novamente rumo a %s." % [dest, next_dest]
+		_arrival_action_btn.text = "DECOLAR PARA %s >>" % next_dest.to_upper()
+		_arrival_action_btn.visible = true
 	else:
-		_result_title.text = "CHEGADA TRIUNFAL EM SÃO PAULO!"
-		_result_desc.text = "Parabéns! Você completou toda a travessia do Atlântico Sul a bordo do Jahu, de Gênova até São Paulo!"
-		_action_btn.visible = false
+		_arrival_title.text = "✓ CHEGADA TRIUNFAL EM SÃO PAULO!"
+		_arrival_desc.text = "Parabéns! Você completou toda a travessia do Atlântico Sul a bordo do Jahu, de Gênova até São Paulo!"
+		_arrival_action_btn.visible = false
 
 
 func _show_crash_panel() -> void:
+	_arrival_banner.visible = false
 	_result_overlay.visible = true
 	_result_title.text = "AERONAVE AVARIADA!"
 	_result_title.add_theme_color_override("font_color", Color("#7e1f1a"))

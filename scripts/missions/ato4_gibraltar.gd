@@ -1,10 +1,16 @@
 extends Control
 
 ## ATO 4 — Gibraltar: reparando a aeronave.
-## Minijogo: Monte o sistema (baseado em sistemaMecanico.png).
+## Minijogo de troca sincronizada de peças com base em res://trocaPeças.jpeg.
 
 const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const NEXT_FLIGHT_SCENE := "res://scenes/game/flight_2d.tscn"
+const BG_TEXTURE_PATH := "res://trocaPeças.jpeg"
+const BASE_SIZE := Vector2(1280.0, 720.0)
+
+const HITS_REQUIRED := 5
+const BLINK_OFF_DURATION := 0.46
+const BLINK_ON_DURATION := 0.64
 
 const COLOR_CRIMSON := Color("#7e1f1a")
 const COLOR_CRIMSON_HOVER := Color("#9b2822")
@@ -13,88 +19,237 @@ const COLOR_GOLD := Color("#d4ae6a")
 const COLOR_INK := Color("#2c1d11")
 const COLOR_CREAM := Color("#f7ebd2")
 
-# Regiões das 4 peças na estante esquerda de res://sistemaMecanico.png (558x308)
+# Regiões das 4 peças sinalizadas em res://trocaPeças.jpeg (coordenadas base 1280x720)
 const PARTS_DATA: Array[Dictionary] = [
 	{
 		"id": "filtro",
 		"title": "Filtro de Ar/Combustível",
-		"atlas": Rect2(34, 62, 82, 54),
-		"slot_label": "1. FILTRO",
-		"slot_pos": Vector2(360, 175)
+		"rect": Rect2(562, 122, 124, 124),
+		"shape": "oval"
 	},
 	{
 		"id": "tubo",
 		"title": "Tubo em S",
-		"atlas": Rect2(34, 180, 84, 52),
-		"slot_label": "2. DUTO EM S",
-		"slot_pos": Vector2(590, 260)
+		"rect": Rect2(618, 308, 140, 206),
+		"shape": "rect"
 	},
 	{
 		"id": "valvula",
 		"title": "Válvula de Latão",
-		"atlas": Rect2(32, 124, 86, 48),
-		"slot_label": "3. VÁLVULA",
-		"slot_pos": Vector2(820, 240)
+		"rect": Rect2(1068, 166, 92, 138),
+		"shape": "oval"
 	},
 	{
 		"id": "anel",
 		"title": "Anel de Vedação",
-		"atlas": Rect2(34, 240, 84, 48),
-		"slot_label": "4. VEDAÇÃO",
-		"slot_pos": Vector2(820, 470)
+		"rect": Rect2(860, 544, 94, 148),
+		"shape": "oval"
 	}
 ]
 
-var _base_tex: Texture2D
+
+class PartOverlay extends Control:
+	var shape: String = "oval"
+	var fill_color: Color = Color(0, 0, 0, 0)
+	var border_color: Color = Color(0, 0, 0, 0)
+	var border_width: float = 0.0
+
+	func set_visual(fill: Color, border: Color, width: float) -> void:
+		fill_color = fill
+		border_color = border
+		border_width = width
+		queue_redraw()
+
+	func _draw() -> void:
+		if fill_color.a <= 0.001 and (border_width <= 0.0 or border_color.a <= 0.001):
+			return
+		if shape == "oval":
+			var rx := size.x * 0.5 - 3.0
+			var ry := size.y * 0.5 - 3.0
+			var center := size * 0.5
+			var pts := PackedVector2Array()
+			var segs := 40
+			for i in range(segs):
+				var a := TAU * float(i) / float(segs)
+				pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
+			if fill_color.a > 0.001:
+				draw_colored_polygon(pts, fill_color)
+			if border_width > 0.0 and border_color.a > 0.001:
+				var loop := pts.duplicate()
+				loop.append(pts[0])
+				draw_polyline(loop, border_color, border_width, true)
+		else:
+			var r := Rect2(Vector2(3, 3), size - Vector2(6, 6))
+			if fill_color.a > 0.001:
+				draw_rect(r, fill_color, true)
+			if border_width > 0.0 and border_color.a > 0.001:
+				draw_rect(r, border_color, false, border_width)
+
+
+var _play_layer: Control
+var _part_nodes: Dictionary = {}
+var _replaced_ids: Dictionary = {}
+var _active_part_id: String = ""
+var _active_hits: int = 0
+var _blink_visible: bool = false
+var _blink_timer: float = 0.0
+var _hit_this_cycle: bool = false
+var _flash_timer: float = 0.0
+var _flash_color: Color = Color.TRANSPARENT
+
 var _installed_count: int = 0
 var _errors: int = 0
-var _parts_layer: Control
-var _slots: Dictionary = {}
+
 var _feedback_label: Label
 var _progress_label: Label
-
 var _briefing_overlay: ColorRect
-var _result_overlay: ColorRect
+var _result_banner: PanelContainer
 var _result_desc: Label
 
 
 func _ready() -> void:
-	randomize()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_load_reference_texture()
-	_build_background()
+	_build_background_and_play_layer()
+	_build_part_hotspots()
 	_build_hud()
-	_build_shelf_and_schematic()
 	_build_briefing_overlay()
 	_build_result_overlay()
-	_spawn_shelf_parts()
 	_briefing_overlay.visible = true
+	resized.connect(_update_play_layer_transform)
+	call_deferred("_update_play_layer_transform")
 
 
-func _load_reference_texture() -> void:
-	if ResourceLoader.exists("res://sistemaMecanico.png"):
-		_base_tex = load("res://sistemaMecanico.png") as Texture2D
-	if _base_tex == null:
-		var img := Image.load_from_file(ProjectSettings.globalize_path("res://sistemaMecanico.png"))
+func _process(delta: float) -> void:
+	if _briefing_overlay and _briefing_overlay.visible:
+		return
+	if _active_part_id.is_empty():
+		return
+
+	if _flash_timer > 0.0:
+		_flash_timer = maxf(0.0, _flash_timer - delta)
+		if _flash_timer == 0.0:
+			_refresh_active_visual()
+
+	_blink_timer -= delta
+	if _blink_timer <= 0.0:
+		_blink_visible = not _blink_visible
+		if _blink_visible:
+			_blink_timer = BLINK_ON_DURATION
+			_hit_this_cycle = false
+		else:
+			_blink_timer = BLINK_OFF_DURATION
+		_refresh_active_visual()
+
+
+func _update_play_layer_transform() -> void:
+	if _play_layer == null:
+		return
+	var vp := size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		return
+	var s := maxf(vp.x / BASE_SIZE.x, vp.y / BASE_SIZE.y)
+	_play_layer.size = BASE_SIZE
+	_play_layer.scale = Vector2(s, s)
+	_play_layer.position = (vp - BASE_SIZE * s) * 0.5
+
+
+func _load_texture_safe(res_path: String) -> Texture2D:
+	var tex: Texture2D = null
+	if ResourceLoader.exists(res_path):
+		tex = load(res_path) as Texture2D
+	if tex == null:
+		var img := Image.load_from_file(ProjectSettings.globalize_path(res_path))
 		if img and not img.is_empty():
-			_base_tex = ImageTexture.create_from_image(img)
+			tex = ImageTexture.create_from_image(img)
+	return tex
 
 
-func _build_background() -> void:
-	var bg := ColorRect.new()
+func _build_background_and_play_layer() -> void:
+	var bg := TextureRect.new()
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color("#162936")
+	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	var tex := _load_texture_safe(BG_TEXTURE_PATH)
+	if tex:
+		bg.texture = tex
 	add_child(bg)
+
+	_play_layer = Control.new()
+	_play_layer.size = BASE_SIZE
+	add_child(_play_layer)
+
+
+func _build_part_hotspots() -> void:
+	for p in PARTS_DATA:
+		var pid: String = p["id"]
+		var title: String = p["title"]
+		var r: Rect2 = p["rect"]
+		var shape: String = p["shape"]
+
+		var overlay := PartOverlay.new()
+		overlay.position = r.position
+		overlay.size = r.size
+		overlay.shape = shape
+		overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_play_layer.add_child(overlay)
+
+		var badge_center := CenterContainer.new()
+		badge_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		badge_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		overlay.add_child(badge_center)
+
+		var badge := PanelContainer.new()
+		badge.visible = false
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge_center.add_child(badge)
+
+		var badge_lbl := Label.new()
+		badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge_lbl.add_theme_font_size_override("font_size", 15)
+		badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_child(badge_lbl)
+
+		var btn := Button.new()
+		btn.position = r.position
+		btn.size = r.size
+		btn.flat = true
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var empty := StyleBoxEmpty.new()
+		btn.add_theme_stylebox_override("normal", empty)
+		btn.add_theme_stylebox_override("hover", empty)
+		btn.add_theme_stylebox_override("pressed", empty)
+		btn.add_theme_stylebox_override("focus", empty)
+
+		btn.mouse_entered.connect(func() -> void:
+			if not _replaced_ids.has(pid) and _active_part_id != pid:
+				overlay.set_visual(Color(1.0, 0.92, 0.65, 0.14), Color(0.96, 0.84, 0.48, 0.9), 3.0)
+		)
+		btn.mouse_exited.connect(func() -> void:
+			if not _replaced_ids.has(pid) and _active_part_id != pid:
+				overlay.set_visual(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0.0)
+		)
+		btn.pressed.connect(func() -> void:
+			_on_part_clicked(pid, title)
+		)
+		_play_layer.add_child(btn)
+
+		_part_nodes[pid] = {
+			"title": title,
+			"overlay": overlay,
+			"badge": badge,
+			"badge_lbl": badge_lbl,
+			"btn": btn
+		}
 
 
 func _build_hud() -> void:
 	var top_bar := PanelContainer.new()
 	top_bar.anchor_right = 1.0
-	top_bar.offset_left = 18
-	top_bar.offset_right = -18
-	top_bar.offset_top = 12
-	top_bar.offset_bottom = 90
-	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color("#1e313f"), COLOR_GOLD))
+	top_bar.offset_left = 12
+	top_bar.offset_right = -12
+	top_bar.offset_top = 8
+	top_bar.offset_bottom = 92
+	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.10, 0.17, 0.23, 1.0), COLOR_GOLD))
 	add_child(top_bar)
 
 	var hbox := HBoxContainer.new()
@@ -108,16 +263,17 @@ func _build_hud() -> void:
 
 	var title_box := VBoxContainer.new()
 	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	hbox.add_child(title_box)
 
 	var title := Label.new()
-	title.text = "ATO 4 — GIBRALTAR: MINIJOGO MONTE O SISTEMA"
+	title.text = "MISSÃO 4 — GIBRALTAR: TROCA SINCRONIZADA DE PEÇAS"
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", COLOR_GOLD)
 	title_box.add_child(title)
 
 	_feedback_label = Label.new()
-	_feedback_label.text = "Arraste as 4 peças novas da estante esquerda para os encaixes amarelos do esquema."
+	_feedback_label.text = "Clique em uma peça sinalizada para iniciar o pisca-pisca e acerte 5 cliques cada vez que ela reaparecer."
 	_feedback_label.add_theme_font_size_override("font_size", 14)
 	_feedback_label.add_theme_color_override("font_color", COLOR_CREAM)
 	title_box.add_child(_feedback_label)
@@ -127,78 +283,6 @@ func _build_hud() -> void:
 	_progress_label.add_theme_font_size_override("font_size", 20)
 	_progress_label.add_theme_color_override("font_color", COLOR_GOLD)
 	hbox.add_child(_progress_label)
-
-
-func _build_shelf_and_schematic() -> void:
-	# Estante vertical à esquerda (conforme sistemaMecanico.png)
-	var shelf := PanelContainer.new()
-	shelf.offset_left = 20
-	shelf.offset_top = 104
-	shelf.offset_right = 248
-	shelf.offset_bottom = 702
-	shelf.add_theme_stylebox_override("panel", _make_panel_style(Color("#1b2f3d"), Color("#8a6b42")))
-	add_child(shelf)
-
-	var shelf_lbl := Label.new()
-	shelf_lbl.text = "PEÇAS NOVAS"
-	shelf_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	shelf_lbl.add_theme_font_size_override("font_size", 15)
-	shelf_lbl.add_theme_color_override("font_color", COLOR_GOLD)
-	shelf.add_child(shelf_lbl)
-
-	# Esquema mecânico à direita usando a porção direita de sistemaMecanico.png
-	var schematic_panel := PanelContainer.new()
-	schematic_panel.offset_left = 264
-	schematic_panel.offset_top = 104
-	schematic_panel.offset_right = 1260
-	schematic_panel.offset_bottom = 702
-	schematic_panel.add_theme_stylebox_override("panel", _make_panel_style(Color("#1e2d38"), COLOR_GOLD))
-	add_child(schematic_panel)
-
-	if _base_tex:
-		var atlas := AtlasTexture.new()
-		atlas.atlas = _base_tex
-		atlas.region = Rect2(138, 42, 416, 262)
-		var tex_rect := TextureRect.new()
-		tex_rect.texture = atlas
-		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		tex_rect.modulate = Color(1, 1, 1, 0.78)
-		schematic_panel.add_child(tex_rect)
-
-	var bp_overlay := BlueprintOverlay.new()
-	bp_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bp_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bp_overlay)
-
-	_parts_layer = Control.new()
-	_parts_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_parts_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_parts_layer)
-
-	var rects_for_overlay: Array[Rect2] = []
-	for p in PARTS_DATA:
-		var slot_pos: Vector2 = p["slot_pos"]
-		var slot_size := Vector2(156, 134)
-		var slot := PanelContainer.new()
-		slot.position = slot_pos
-		slot.custom_minimum_size = slot_size
-		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		slot.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.11, 0.14, 0.82), Color("#f4c842")))
-		_parts_layer.add_child(slot)
-
-		var lbl := Label.new()
-		lbl.text = p["slot_label"]
-		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		lbl.add_theme_font_size_override("font_size", 14)
-		lbl.add_theme_color_override("font_color", Color("#f4c842"))
-		slot.add_child(lbl)
-
-		_slots[p["id"]] = slot
-		rects_for_overlay.append(Rect2(slot_pos, slot_size))
-
-	bp_overlay.slot_rects = rects_for_overlay
 
 
 func _build_briefing_overlay() -> void:
@@ -212,7 +296,7 @@ func _build_briefing_overlay() -> void:
 	_briefing_overlay.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(780, 420)
+	panel.custom_minimum_size = Vector2(780, 430)
 	panel.add_theme_stylebox_override("panel", _make_panel_style(COLOR_PARCHMENT, COLOR_GOLD))
 	center.add_child(panel)
 
@@ -222,14 +306,14 @@ func _build_briefing_overlay() -> void:
 	panel.add_child(vbox)
 
 	var h := Label.new()
-	h.text = "ATO 4 — GIBRALTAR: REPARANDO A AERONAVE"
+	h.text = "MISSÃO 4 — GIBRALTAR: REPARANDO A AERONAVE"
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	h.add_theme_font_size_override("font_size", 26)
 	h.add_theme_color_override("font_color", COLOR_CRIMSON)
 	vbox.add_child(h)
 
 	var story := Label.new()
-	story.text = "Ao chegar a Gibraltar, o conjunto mecânico do Jahu precisa ser reconstruído antes da travessia pelo Atlântico. As peças novas aguardam na estante."
+	story.text = "Ao chegar a Gibraltar, quatro componentes essenciais do sistema mecânico do Jahu precisam ser substituídos com precisão antes da travessia pelo Atlântico."
 	story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	story.add_theme_font_size_override("font_size", 16)
 	story.add_theme_color_override("font_color", COLOR_INK)
@@ -240,7 +324,7 @@ func _build_briefing_overlay() -> void:
 	vbox.add_child(rules)
 
 	var rules_lbl := Label.new()
-	rules_lbl.text = "MINIJOGO — MONTE O SISTEMA:\n• Arraste as 4 peças novas (Filtro, Tubo em S, Válvula e Anel de Vedação) da estante à esquerda até os encaixes pontilhados amarelos no esquema à direita."
+	rules_lbl.text = "COMO TROCAR CADA PEÇA:\n1) Clique em uma das 4 peças sinalizadas (Filtro, Tubo em S, Válvula ou Anel de Vedação) para fazê-la piscar.\n2) Clique novamente cada vez que a peça REAPARECER — acerte 5 cliques sincronizados para concluir a troca.\n3) Atenção: clicar em outra peça enquanto uma está piscando interrompe a troca e zera os acertos dela!"
 	rules_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rules_lbl.add_theme_font_size_override("font_size", 15)
 	rules_lbl.add_theme_color_override("font_color", COLOR_INK)
@@ -254,109 +338,202 @@ func _build_briefing_overlay() -> void:
 
 
 func _build_result_overlay() -> void:
-	_result_overlay = ColorRect.new()
-	_result_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_result_overlay.color = Color(0.05, 0.04, 0.03, 0.86)
-	_result_overlay.visible = false
-	add_child(_result_overlay)
+	_result_banner = PanelContainer.new()
+	_result_banner.anchor_left = 0.0
+	_result_banner.anchor_right = 1.0
+	_result_banner.anchor_top = 1.0
+	_result_banner.anchor_bottom = 1.0
+	_result_banner.offset_left = 18
+	_result_banner.offset_right = -18
+	_result_banner.offset_top = -124
+	_result_banner.offset_bottom = -12
+	_result_banner.visible = false
+	_result_banner.add_theme_stylebox_override("panel", _make_panel_style(COLOR_PARCHMENT, COLOR_GOLD))
+	add_child(_result_banner)
 
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_result_overlay.add_child(center)
+	var hbox := HBoxContainer.new()
+	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	hbox.add_theme_constant_override("separation", 18)
+	_result_banner.add_child(hbox)
 
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(640, 340)
-	panel.add_theme_stylebox_override("panel", _make_panel_style(COLOR_PARCHMENT, COLOR_GOLD))
-	center.add_child(panel)
-
-	var vbox := VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 16)
-	panel.add_child(vbox)
+	var text_box := VBoxContainer.new()
+	text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	text_box.add_theme_constant_override("separation", 4)
+	hbox.add_child(text_box)
 
 	var title := Label.new()
-	title.text = "SISTEMA RECONSTRUÍDO!"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 28)
+	title.text = "✓ SISTEMA RECONSTRUÍDO!"
+	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", Color("#1f571e"))
-	vbox.add_child(title)
+	text_box.add_child(title)
 
 	_result_desc = Label.new()
-	_result_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_result_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_result_desc.add_theme_font_size_override("font_size", 16)
+	_result_desc.add_theme_font_size_override("font_size", 14)
 	_result_desc.add_theme_color_override("font_color", COLOR_INK)
-	vbox.add_child(_result_desc)
+	text_box.add_child(_result_desc)
 
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 16)
-	vbox.add_child(row)
-
-	var next_btn := _make_button("DECOLAR PARA LAS PALMAS >>", true, 48)
-	next_btn.custom_minimum_size = Vector2(280, 48)
+	var next_btn := _make_button("DECOLAR PARA LAS PALMAS >>", true, 46)
+	next_btn.custom_minimum_size = Vector2(270, 46)
+	next_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	next_btn.pressed.connect(func() -> void:
-		RouteState.setup_flight(2, "res://scenes/missions/ato5_las_palmas.tscn", "INICIAR ATO 5: LAS PALMAS >>")
+		RouteState.setup_flight(2, "res://scenes/missions/mission5_las_palmas.tscn", "INICIAR MISSÃO 5: LAS PALMAS >>")
 		get_tree().change_scene_to_file(NEXT_FLIGHT_SCENE)
 	)
-	row.add_child(next_btn)
+	hbox.add_child(next_btn)
 
-	var menu_btn := _make_button("VOLTAR AO MENU", false, 48)
-	menu_btn.custom_minimum_size = Vector2(200, 48)
+	var menu_btn := _make_button("MENU", false, 46)
+	menu_btn.custom_minimum_size = Vector2(120, 46)
+	menu_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	menu_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file(MENU_SCENE))
-	row.add_child(menu_btn)
+	hbox.add_child(menu_btn)
 
 
-func _spawn_shelf_parts() -> void:
-	var shuffled := PARTS_DATA.duplicate()
-	shuffled.shuffle()
+func _on_part_clicked(pid: String, title: String) -> void:
+	if _installed_count >= PARTS_DATA.size():
+		return
+	if _replaced_ids.has(pid):
+		return
 
-	for i in range(shuffled.size()):
-		var p: Dictionary = shuffled[i]
-		var atlas: AtlasTexture = null
-		if _base_tex:
-			atlas = AtlasTexture.new()
-			atlas.atlas = _base_tex
-			atlas.region = p["atlas"]
+	# Clicou em outra peça enquanto uma já estava piscando -> para a anterior e zera seus acertos
+	if not _active_part_id.is_empty() and _active_part_id != pid:
+		var prev_title: String = _part_nodes[_active_part_id]["title"]
+		_reset_active_part()
+		_start_blinking_part(pid)
+		_feedback_label.text = "⚠ '%s' parou de piscar e teve os acertos zerados! Sincronize 5 cliques em '%s'." % [prev_title, title]
+		_feedback_label.add_theme_color_override("font_color", Color("#ffd180"))
+		return
 
-		var item := DraggableItem.new()
-		item.setup({
-			"id": p["id"],
-			"title": p["title"],
-			"required": true,
-			"texture_res": atlas
-		})
-		item.custom_minimum_size = Vector2(156, 130)
-		var pos := Vector2(56.0, 140.0 + float(i) * 140.0)
-		item.position = pos
-		item.home_position = pos
-		item.can_drag = true
-		item.drag_ended.connect(_on_part_dropped)
-		_parts_layer.add_child(item)
+	# Primeiro clique nesta peça -> inicia o pisca-pisca
+	if _active_part_id.is_empty():
+		_start_blinking_part(pid)
+		_feedback_label.text = "Troca iniciada em '%s'! Clique sempre que a peça reaparecer (0 / %d)." % [title, HITS_REQUIRED]
+		_feedback_label.add_theme_color_override("font_color", COLOR_GOLD)
+		return
 
-
-func _on_part_dropped(item: DraggableItem, drop_pos: Vector2) -> void:
-	var target_slot: PanelContainer = _slots[item.item_id]
-	var target_rect := target_slot.get_global_rect()
-	var item_center := item.global_position + item.size * 0.5
-
-	if target_rect.has_point(drop_pos) or target_rect.has_point(item_center):
-		item.mark_placed()
-		var tw := create_tween()
-		tw.tween_property(item, "position", target_slot.position, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		_installed_count += 1
-		_progress_label.text = "Peças: %d / 4" % _installed_count
-		_feedback_label.text = "✓ %s instalado corretamente no sistema!" % item.item_title
-		_feedback_label.add_theme_color_override("font_color", Color("#74e379"))
-
-		if _installed_count >= PARTS_DATA.size():
-			_result_desc.text = "Inspeção concluída! Todas as 4 peças foram instaladas no sistema mecânico de Gibraltar.\nO Jahu está pronto para voar até Las Palmas!\n(Tentativas incorretas: %d)" % _errors
-			_result_overlay.visible = true
-	else:
+	# Clique na peça ativa que está piscando
+	if _blink_visible and not _hit_this_cycle:
+		_hit_this_cycle = true
+		_active_hits += 1
+		if _active_hits >= HITS_REQUIRED:
+			_complete_part(pid, title)
+		else:
+			_flash_timer = 0.16
+			_flash_color = Color("#52e063")
+			_refresh_active_visual()
+			_feedback_label.text = "✓ Sincronizado em '%s' (%d / %d)!" % [title, _active_hits, HITS_REQUIRED]
+			_feedback_label.add_theme_color_override("font_color", Color("#74e379"))
+	elif not _blink_visible:
 		_errors += 1
-		_feedback_label.text = "✗ Posição incorreta! Encaixe '%s' no local correspondente do esquema." % item.item_title
+		_flash_timer = 0.18
+		_flash_color = Color("#ef5350")
+		_refresh_active_visual()
+		_feedback_label.text = "✗ Fora de sincronia! Aguarde '%s' reaparecer para clicar (%d / %d)." % [title, _active_hits, HITS_REQUIRED]
 		_feedback_label.add_theme_color_override("font_color", Color("#ffb3ad"))
-		item.return_home()
+
+
+func _start_blinking_part(pid: String) -> void:
+	_active_part_id = pid
+	_active_hits = 0
+	_blink_visible = false
+	_blink_timer = BLINK_OFF_DURATION
+	_hit_this_cycle = false
+	_flash_timer = 0.0
+	_refresh_active_visual()
+
+
+func _reset_active_part() -> void:
+	if _active_part_id.is_empty():
+		return
+	var entry: Dictionary = _part_nodes[_active_part_id]
+	var overlay: PartOverlay = entry["overlay"]
+	var badge: PanelContainer = entry["badge"]
+	overlay.set_visual(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0.0)
+	badge.visible = false
+	_active_part_id = ""
+	_active_hits = 0
+	_blink_visible = false
+	_hit_this_cycle = false
+	_flash_timer = 0.0
+
+
+func _refresh_active_visual() -> void:
+	if _active_part_id.is_empty():
+		return
+	var entry: Dictionary = _part_nodes[_active_part_id]
+	var overlay: PartOverlay = entry["overlay"]
+	var badge: PanelContainer = entry["badge"]
+	var badge_lbl: Label = entry["badge_lbl"]
+
+	badge.visible = true
+	badge_lbl.text = "%d / %d" % [_active_hits, HITS_REQUIRED]
+
+	if _flash_timer > 0.0:
+		if _flash_color == Color("#52e063"):
+			overlay.set_visual(Color(0.18, 0.85, 0.30, 0.28), Color("#52e063"), 4.5)
+			badge.add_theme_stylebox_override("panel", _make_badge_style(Color(0.08, 0.26, 0.10, 0.94), Color("#74e379")))
+			badge_lbl.add_theme_color_override("font_color", Color("#b8f5bc"))
+		else:
+			overlay.set_visual(Color(0.85, 0.15, 0.15, 0.34), Color("#ef5350"), 4.5)
+			badge.add_theme_stylebox_override("panel", _make_badge_style(Color(0.28, 0.06, 0.05, 0.94), Color("#ef5350")))
+			badge_lbl.add_theme_color_override("font_color", Color("#ffb3ad"))
+		return
+
+	if _blink_visible:
+		# Peça reapareceu: destaque luminoso convidando o clique sincronizado
+		overlay.set_visual(Color(1.0, 0.90, 0.42, 0.22), Color("#ffe066"), 4.5)
+		badge.add_theme_stylebox_override("panel", _make_badge_style(Color(0.16, 0.12, 0.04, 0.94), Color("#ffe066")))
+		badge_lbl.add_theme_color_override("font_color", Color("#fff3b0"))
+	else:
+		# Peça "apagada": máscara escura cobrindo a peça para dar o efeito claro de piscar
+		overlay.set_visual(Color(0.05, 0.08, 0.11, 0.88), Color(0.65, 0.56, 0.38, 0.55), 2.0)
+		badge.add_theme_stylebox_override("panel", _make_badge_style(Color(0.08, 0.10, 0.13, 0.90), Color(0.60, 0.52, 0.36, 0.70)))
+		badge_lbl.add_theme_color_override("font_color", Color(0.85, 0.80, 0.70, 0.85))
+
+
+func _complete_part(pid: String, title: String) -> void:
+	_replaced_ids[pid] = true
+	_active_part_id = ""
+	_active_hits = 0
+	_blink_visible = false
+	_hit_this_cycle = false
+	_flash_timer = 0.0
+
+	var entry: Dictionary = _part_nodes[pid]
+	var overlay: PartOverlay = entry["overlay"]
+	var badge: PanelContainer = entry["badge"]
+	var badge_lbl: Label = entry["badge_lbl"]
+	overlay.set_visual(Color(0.16, 0.80, 0.28, 0.24), Color("#52e063"), 4.5)
+	badge.add_theme_stylebox_override("panel", _make_badge_style(Color(0.08, 0.26, 0.10, 0.94), Color("#74e379")))
+	badge_lbl.text = "✓ TROCADA"
+	badge_lbl.add_theme_color_override("font_color", Color("#b8f5bc"))
+	badge.visible = true
+
+	_installed_count += 1
+	_progress_label.text = "Peças: %d / %d" % [_installed_count, PARTS_DATA.size()]
+	_feedback_label.text = "✓ %s trocada com sucesso!" % title
+	_feedback_label.add_theme_color_override("font_color", Color("#74e379"))
+
+	if _installed_count >= PARTS_DATA.size():
+		_result_desc.text = "Inspeção concluída! Todas as 4 peças foram trocadas com precisão em Gibraltar. O Jahu está pronto para voar até Las Palmas! (Cliques fora de sincronia: %d)" % _errors
+		_result_banner.visible = true
+
+
+func _make_badge_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(2)
+	sb.corner_radius_top_left = 6
+	sb.corner_radius_top_right = 6
+	sb.corner_radius_bottom_left = 6
+	sb.corner_radius_bottom_right = 6
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	return sb
 
 
 func _make_button(label_text: String, primary: bool, min_h: int) -> Button:

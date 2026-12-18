@@ -1,10 +1,12 @@
 extends Control
 
 ## ATO 2 (Sequência) — Alicante: a detenção.
-## Minijogo: Monte o processo de liberação clicando nos documentos sobre a mesa na ordem correta (sem checklist).
+## Minijogo: Monte o processo de liberação clicando nos documentos sobre a mesa (montagemProcesso.png) na ordem correta.
 
 const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const NEXT_MISSION_SCENE := "res://scenes/game/flight_2d.tscn"
+const BG_TEXTURE_PATH := "res://montagemProcesso.png"
+const BASE_SIZE := Vector2(1280.0, 720.0)
 
 const COLOR_CRIMSON := Color("#7e1f1a")
 const COLOR_CRIMSON_HOVER := Color("#9b2822")
@@ -13,134 +15,200 @@ const COLOR_GOLD := Color("#d4ae6a")
 const COLOR_INK := Color("#2c1d11")
 const COLOR_CREAM := Color("#f7ebd2")
 
-const PROCESS_STEPS: Array[Dictionary] = [
+# 7 documentos na mesa (coordenadas na resolução base 1280x720 alinhadas com montagemProcesso.png)
+# step = 1..4 indica a etapa oficial; step = 0 indica documento irrelevante (distrator).
+const DESK_DOCUMENTS: Array[Dictionary] = [
 	{
-		"step": 1,
-		"id": "pessoais",
-		"title": "Documentos Pessoais\nda Tripulação",
-		"detail": "Passaportes e brevês de João Ribeiro de Barros, Newton Braga e Vasco Cinquini.",
-		"stamp": "IDENTIFICAÇÃO"
-	},
-	{
-		"step": 2,
-		"id": "aeronave",
-		"title": "Documentos da\nAeronave",
-		"detail": "Certificado de matrícula e aeronavegabilidade do hidroavião S.55 'Jahu'.",
-		"stamp": "AERONAVE"
-	},
-	{
-		"step": 3,
-		"id": "viagem",
-		"title": "Registros da\nViagem",
-		"detail": "Diário de bordo, plano de voo e autorizações da escala Gênova–Alicante.",
-		"stamp": "DIÁRIO DE VOO"
-	},
-	{
-		"step": 4,
 		"id": "diplomatica",
-		"title": "Comunicação\nDiplomática",
-		"detail": "Ofício consular e telegrama oficial solicitando a liberação do voo.",
-		"stamp": "CONSULADO"
-	}
-]
-
-const DISTRACTOR_DOCS: Array[Dictionary] = [
+		"step": 4,
+		"title": "Telegrama Oficial",
+		"rect": Rect2(58, 128, 288, 224)
+	},
 	{
-		"id": "hospedagem",
-		"title": "Recibo de\nHospedagem",
-		"detail": "Fatura de hotel da equipe na passagem anterior.",
-		"stamp": "ARQUIVO"
+		"id": "pessoais",
+		"step": 1,
+		"title": "Passaportes e Brevês da Tripulação",
+		"rect": Rect2(350, 92, 286, 268)
 	},
 	{
 		"id": "jornal",
-		"title": "Recorte de\nJornal Local",
-		"detail": "Notícia sobre a chegada do hidroavião ao porto espanhol.",
-		"stamp": "IMPRENSA"
+		"step": 0,
+		"title": "Recorte de Jornais",
+		"rect": Rect2(642, 82, 332, 272)
+	},
+	{
+		"id": "diario",
+		"step": 3,
+		"title": "Diário de Bordo",
+		"rect": Rect2(980, 84, 258, 268)
+	},
+	{
+		"id": "plano_voo",
+		"step": 3,
+		"title": "Plano de Vôo e Autorizações de Escalas",
+		"rect": Rect2(70, 368, 466, 290)
+	},
+	{
+		"id": "hospedagem",
+		"step": 0,
+		"title": "Fatura de Hospedagem",
+		"rect": Rect2(562, 362, 310, 282)
+	},
+	{
+		"id": "aeronave",
+		"step": 2,
+		"title": "Certificado de Matrícula da Aeronave",
+		"rect": Rect2(884, 362, 366, 286)
 	}
 ]
 
-# Posições espalhadas por toda a mesa (1280x720) sem checklist lateral
-const DESK_SLOTS: Array[Dictionary] = [
-	{"pos": Vector2(86, 134), "rot": -4.5},
-	{"pos": Vector2(492, 124), "rot": 3.2},
-	{"pos": Vector2(896, 142), "rot": -2.8},
-	{"pos": Vector2(126, 412), "rot": 3.8},
-	{"pos": Vector2(522, 424), "rot": -3.5},
-	{"pos": Vector2(912, 404), "rot": 2.6}
-]
+const TOTAL_REQUIRED := 5
 
-var _current_step_index: int = 0
+var _current_step: int = 1
+var _attached_count: int = 0
+var _attached_ids: Dictionary = {}
 var _errors: int = 0
-var _desk_layer: Control
+
+var _play_layer: Control
 var _feedback_label: Label
 var _progress_label: Label
 
 var _briefing_overlay: ColorRect
-var _result_overlay: ColorRect
+var _result_banner: PanelContainer
 var _result_desc: Label
-
-var _doc_cards: Array[PanelContainer] = []
 
 
 func _ready() -> void:
-	randomize()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_build_background()
+	_build_background_and_desk()
+	_build_document_hotspots()
 	_build_hud()
-	_build_desk_area()
 	_build_briefing_overlay()
 	_build_result_overlay()
-	_spawn_documents()
 	_briefing_overlay.visible = true
+	resized.connect(_update_play_layer_transform)
+	call_deferred("_update_play_layer_transform")
 
 
-func _build_background() -> void:
+func _update_play_layer_transform() -> void:
+	if _play_layer == null:
+		return
+	var vp := size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		return
+	var s := maxf(vp.x / BASE_SIZE.x, vp.y / BASE_SIZE.y)
+	_play_layer.size = BASE_SIZE
+	_play_layer.scale = Vector2(s, s)
+	_play_layer.position = (vp - BASE_SIZE * s) * 0.5
+
+
+func _load_texture_safe(res_path: String) -> Texture2D:
+	var tex: Texture2D = null
+	if ResourceLoader.exists(res_path):
+		tex = load(res_path) as Texture2D
+	if tex == null:
+		var img := Image.load_from_file(ProjectSettings.globalize_path(res_path))
+		if img and not img.is_empty():
+			tex = ImageTexture.create_from_image(img)
+	return tex
+
+
+func _build_background_and_desk() -> void:
 	var bg := TextureRect.new()
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	var tex: Texture2D = null
-	if ResourceLoader.exists("res://documentosSobreMesa.jpg"):
-		tex = load("res://documentosSobreMesa.jpg") as Texture2D
-	if tex == null:
-		var img := Image.load_from_file(ProjectSettings.globalize_path("res://documentosSobreMesa.jpg"))
-		if img and not img.is_empty():
-			tex = ImageTexture.create_from_image(img)
+	var tex := _load_texture_safe(BG_TEXTURE_PATH)
 	if tex:
 		bg.texture = tex
 	add_child(bg)
 
-	var desk_tint := ColorRect.new()
-	desk_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	desk_tint.color = Color(0.10, 0.06, 0.03, 0.62)
-	add_child(desk_tint)
+	_play_layer = Control.new()
+	_play_layer.size = BASE_SIZE
+	add_child(_play_layer)
+
+
+func _build_document_hotspots() -> void:
+	for doc in DESK_DOCUMENTS:
+		var r: Rect2 = doc["rect"]
+		var doc_id: String = doc["id"]
+		var doc_step: int = doc["step"]
+		var doc_title: String = doc["title"]
+
+		var overlay := Panel.new()
+		overlay.position = r.position
+		overlay.size = r.size
+		overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		overlay.add_theme_stylebox_override("panel", _make_highlight_style(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0))
+		_play_layer.add_child(overlay)
+
+		var badge_center := CenterContainer.new()
+		badge_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		badge_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		overlay.add_child(badge_center)
+
+		var badge := PanelContainer.new()
+		badge.visible = false
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge_center.add_child(badge)
+
+		var badge_lbl := Label.new()
+		badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge_lbl.add_theme_font_size_override("font_size", 16)
+		badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_child(badge_lbl)
+
+		var btn := Button.new()
+		btn.position = r.position
+		btn.size = r.size
+		btn.flat = true
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var empty := StyleBoxEmpty.new()
+		btn.add_theme_stylebox_override("normal", empty)
+		btn.add_theme_stylebox_override("hover", empty)
+		btn.add_theme_stylebox_override("pressed", empty)
+		btn.add_theme_stylebox_override("focus", empty)
+
+		btn.mouse_entered.connect(func() -> void:
+			if not _attached_ids.has(doc_id):
+				overlay.add_theme_stylebox_override("panel", _make_highlight_style(Color(1.0, 0.92, 0.68, 0.10), Color(0.92, 0.78, 0.45, 0.85), 3))
+		)
+		btn.mouse_exited.connect(func() -> void:
+			if not _attached_ids.has(doc_id) and not badge.visible:
+				overlay.add_theme_stylebox_override("panel", _make_highlight_style(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0))
+		)
+		btn.pressed.connect(func() -> void:
+			_on_document_clicked(doc_id, doc_step, doc_title, overlay, badge, badge_lbl)
+		)
+		_play_layer.add_child(btn)
 
 
 func _build_hud() -> void:
 	var top_bar := PanelContainer.new()
 	top_bar.anchor_right = 1.0
-	top_bar.offset_left = 18
-	top_bar.offset_right = -18
-	top_bar.offset_top = 12
-	top_bar.offset_bottom = 90
-	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.09, 0.06, 0.92), COLOR_GOLD))
+	top_bar.offset_left = 4
+	top_bar.offset_right = -4
+	top_bar.offset_top = 2
+	top_bar.offset_bottom = 74
+	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.13, 0.08, 0.05, 1.0), COLOR_GOLD))
 	add_child(top_bar)
 
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 16)
 	top_bar.add_child(hbox)
 
-	var back_btn := _make_button("← MENU", false, 44)
-	back_btn.custom_minimum_size = Vector2(115, 44)
+	var back_btn := _make_button("← MENU", false, 42)
+	back_btn.custom_minimum_size = Vector2(115, 42)
 	back_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file(MENU_SCENE))
 	hbox.add_child(back_btn)
 
 	var title_box := VBoxContainer.new()
 	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	hbox.add_child(title_box)
 
 	var title := Label.new()
-	title.text = "ATO 2 (SEQUÊNCIA) — MONTE O PROCESSO DE LIBERAÇÃO"
+	title.text = "MISSÃO 2 (SEQUÊNCIA) — MONTE O PROCESSO DE LIBERAÇÃO"
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", COLOR_GOLD)
 	title_box.add_child(title)
@@ -152,17 +220,10 @@ func _build_hud() -> void:
 	title_box.add_child(_feedback_label)
 
 	_progress_label = Label.new()
-	_progress_label.text = "Anexados: 0 / 4"
+	_progress_label.text = "Anexados: 0 / %d" % TOTAL_REQUIRED
 	_progress_label.add_theme_font_size_override("font_size", 20)
 	_progress_label.add_theme_color_override("font_color", COLOR_GOLD)
 	hbox.add_child(_progress_label)
-
-
-func _build_desk_area() -> void:
-	_desk_layer = Control.new()
-	_desk_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_desk_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_desk_layer)
 
 
 func _build_briefing_overlay() -> void:
@@ -176,7 +237,7 @@ func _build_briefing_overlay() -> void:
 	_briefing_overlay.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(780, 420)
+	panel.custom_minimum_size = Vector2(780, 430)
 	panel.add_theme_stylebox_override("panel", _make_panel_style(COLOR_PARCHMENT, COLOR_GOLD))
 	center.add_child(panel)
 
@@ -186,14 +247,14 @@ func _build_briefing_overlay() -> void:
 	panel.add_child(vbox)
 
 	var h := Label.new()
-	h.text = "ATO 2 (PARTE 2) — PROCESSO DE LIBERAÇÃO"
+	h.text = "MISSÃO 2 (PARTE 2) — PROCESSO DE LIBERAÇÃO"
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	h.add_theme_font_size_override("font_size", 26)
 	h.add_theme_color_override("font_color", COLOR_CRIMSON)
 	vbox.add_child(h)
 
 	var story := Label.new()
-	story.text = "Com a sabotagem contida, o Jahu enfrenta a burocracia portuária e a detenção em Alicante. Para liberar a aeronave, organize os documentos sobre a mesa na sequência oficial correta."
+	story.text = "Com a sabotagem contida, o Jahu enfrenta a burocracia portuária e a detenção em Alicante. Para liberar a aeronave, clique nos documentos sobre a mesa na sequência oficial correta."
 	story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	story.add_theme_font_size_override("font_size", 16)
 	story.add_theme_color_override("font_color", COLOR_INK)
@@ -204,7 +265,7 @@ func _build_briefing_overlay() -> void:
 	vbox.add_child(rules)
 
 	var rules_lbl := Label.new()
-	rules_lbl.text = "ORDEM DO PROCESSO:\n1. Identificar os documentos pessoais dos integrantes da tripulação.\n2. Localizar os documentos da aeronave.\n3. Encontrar os registros da viagem.\n4. Selecionar os documentos para a comunicação diplomática.\n\nCliques fora da ordem ou em papéis irrelevantes serão rejeitados!"
+	rules_lbl.text = "ORDEM DO PROCESSO:\n1. Identificar os documentos pessoais dos integrantes da tripulação.\n2. Localizar os documentos da aeronave.\n3. Encontrar os registros da viagem (Diário de Bordo e Plano de Vôo).\n4. Selecionar os documentos para a comunicação diplomática.\n\nCliques fora da ordem ou em papéis irrelevantes serão rejeitados!"
 	rules_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rules_lbl.add_theme_font_size_override("font_size", 15)
 	rules_lbl.add_theme_color_override("font_color", COLOR_INK)
@@ -218,221 +279,122 @@ func _build_briefing_overlay() -> void:
 
 
 func _build_result_overlay() -> void:
-	_result_overlay = ColorRect.new()
-	_result_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_result_overlay.color = Color(0.05, 0.04, 0.03, 0.86)
-	_result_overlay.visible = false
-	add_child(_result_overlay)
+	_result_banner = PanelContainer.new()
+	_result_banner.anchor_left = 0.0
+	_result_banner.anchor_right = 1.0
+	_result_banner.anchor_top = 1.0
+	_result_banner.anchor_bottom = 1.0
+	_result_banner.offset_left = 18
+	_result_banner.offset_right = -18
+	_result_banner.offset_top = -124
+	_result_banner.offset_bottom = -12
+	_result_banner.visible = false
+	_result_banner.add_theme_stylebox_override("panel", _make_panel_style(COLOR_PARCHMENT, COLOR_GOLD))
+	add_child(_result_banner)
 
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_result_overlay.add_child(center)
+	var hbox := HBoxContainer.new()
+	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	hbox.add_theme_constant_override("separation", 18)
+	_result_banner.add_child(hbox)
 
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(640, 340)
-	panel.add_theme_stylebox_override("panel", _make_panel_style(COLOR_PARCHMENT, COLOR_GOLD))
-	center.add_child(panel)
-
-	var vbox := VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 16)
-	panel.add_child(vbox)
+	var text_box := VBoxContainer.new()
+	text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	text_box.add_theme_constant_override("separation", 4)
+	hbox.add_child(text_box)
 
 	var title := Label.new()
-	title.text = "PROCESSO PROTOCOLADO!"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 28)
+	title.text = "✓ PROCESSO PROTOCOLADO!"
+	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", Color("#1f571e"))
-	vbox.add_child(title)
+	text_box.add_child(title)
 
 	_result_desc = Label.new()
-	_result_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_result_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_result_desc.add_theme_font_size_override("font_size", 16)
+	_result_desc.add_theme_font_size_override("font_size", 14)
 	_result_desc.add_theme_color_override("font_color", COLOR_INK)
-	vbox.add_child(_result_desc)
+	text_box.add_child(_result_desc)
 
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 16)
-	vbox.add_child(row)
-
-	var next_btn := _make_button("DECOLAR PARA GIBRALTAR >>", true, 48)
-	next_btn.custom_minimum_size = Vector2(270, 48)
+	var next_btn := _make_button("DECOLAR PARA GIBRALTAR >>", true, 46)
+	next_btn.custom_minimum_size = Vector2(260, 46)
+	next_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	next_btn.pressed.connect(func() -> void:
-		RouteState.setup_flight(1, "res://scenes/missions/ato4_gibraltar.tscn", "INICIAR ATO 4: GIBRALTAR >>")
+		RouteState.setup_flight(1, "res://scenes/missions/mission4_gibraltar.tscn", "INICIAR MISSÃO 4: GIBRALTAR >>")
 		get_tree().change_scene_to_file(NEXT_MISSION_SCENE)
 	)
-	row.add_child(next_btn)
+	hbox.add_child(next_btn)
 
-	var menu_btn := _make_button("VOLTAR AO MENU", false, 48)
-	menu_btn.custom_minimum_size = Vector2(200, 48)
+	var menu_btn := _make_button("MENU", false, 46)
+	menu_btn.custom_minimum_size = Vector2(120, 46)
+	menu_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	menu_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file(MENU_SCENE))
-	row.add_child(menu_btn)
+	hbox.add_child(menu_btn)
 
 
-func _spawn_documents() -> void:
-	for card in _doc_cards:
-		if is_instance_valid(card):
-			card.queue_free()
-	_doc_cards.clear()
-
-	var all_docs: Array[Dictionary] = []
-	for s in PROCESS_STEPS:
-		all_docs.append(s)
-	for d in DISTRACTOR_DOCS:
-		all_docs.append(d)
-	all_docs.shuffle()
-
-	for i in range(all_docs.size()):
-		var doc: Dictionary = all_docs[i]
-		var slot: Dictionary = DESK_SLOTS[i]
-		var card := _create_document_card(doc, slot["pos"], slot["rot"])
-		_desk_layer.add_child(card)
-		_doc_cards.append(card)
+func _is_step_complete(step_num: int) -> bool:
+	for doc in DESK_DOCUMENTS:
+		if doc["step"] == step_num and not _attached_ids.has(doc["id"]):
+			return false
+	return true
 
 
-func _create_document_card(doc: Dictionary, pos: Vector2, rot_deg: float) -> PanelContainer:
-	var card := PanelContainer.new()
-	card.position = pos
-	card.custom_minimum_size = Vector2(272, 232)
-	card.pivot_offset = Vector2(136, 116)
-	card.rotation_degrees = rot_deg
-	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	card.add_theme_stylebox_override("panel", _make_document_style(Color("#f6ead0"), Color("#8a6b42")))
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
-	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_child(vbox)
-
-	# Faixa de carimbo oficial no topo da folha
-	var stamp_box := PanelContainer.new()
-	stamp_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	stamp_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var stamp_sb := StyleBoxFlat.new()
-	stamp_sb.bg_color = Color("#7e1f1a")
-	stamp_sb.border_color = COLOR_GOLD
-	stamp_sb.set_border_width_all(1)
-	stamp_sb.content_margin_left = 12
-	stamp_sb.content_margin_right = 12
-	stamp_sb.content_margin_top = 3
-	stamp_sb.content_margin_bottom = 3
-	stamp_box.add_theme_stylebox_override("panel", stamp_sb)
-	vbox.add_child(stamp_box)
-
-	var stamp := Label.new()
-	stamp.text = doc["stamp"]
-	stamp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	stamp.add_theme_font_size_override("font_size", 11)
-	stamp.add_theme_color_override("font_color", COLOR_CREAM)
-	stamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stamp_box.add_child(stamp)
-
-	var title := Label.new()
-	title.text = doc["title"]
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 18)
-	title.add_theme_color_override("font_color", COLOR_INK)
-	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(title)
-
-	var detail := Label.new()
-	detail.text = doc["detail"]
-	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	detail.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	detail.add_theme_font_size_override("font_size", 13)
-	detail.add_theme_color_override("font_color", Color("#4a3423"))
-	detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(detail)
-
-	var status := Label.new()
-	status.name = "StatusLabel"
-	status.text = "● SELECIONAR DOCUMENTO"
-	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status.add_theme_font_size_override("font_size", 12)
-	status.add_theme_color_override("font_color", Color("#7a5c38"))
-	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(status)
-
-	card.mouse_entered.connect(func() -> void:
-		if not card.has_meta("done"):
-			card.scale = Vector2(1.04, 1.04)
-	)
-	card.mouse_exited.connect(func() -> void:
-		card.scale = Vector2.ONE
-	)
-
-	var doc_id: String = doc["id"]
-	card.gui_input.connect(func(event: InputEvent) -> void:
-		if event is InputEventMouseButton:
-			var mb := event as InputEventMouseButton
-			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-				_on_document_clicked(doc_id, card, status)
-	)
-	return card
-
-
-func _on_document_clicked(doc_id: String, card: PanelContainer, status_lbl: Label) -> void:
-	if _current_step_index >= PROCESS_STEPS.size():
+func _on_document_clicked(doc_id: String, doc_step: int, doc_title: String, overlay: Panel, badge: PanelContainer, badge_lbl: Label) -> void:
+	if _attached_count >= TOTAL_REQUIRED:
 		return
-	if card.has_meta("done"):
+	if _attached_ids.has(doc_id):
 		return
 
-	var expected: Dictionary = PROCESS_STEPS[_current_step_index]
-	if doc_id == expected["id"]:
-		card.set_meta("done", true)
-		card.scale = Vector2.ONE
-		card.add_theme_stylebox_override("panel", _make_document_style(Color("#d9ecc7"), Color("#2f6f2e")))
-		status_lbl.text = "✓ ANEXADO (%d/4)" % expected["step"]
-		status_lbl.add_theme_color_override("font_color", Color("#1f571e"))
+	if doc_step == _current_step:
+		_attached_ids[doc_id] = true
+		_attached_count += 1
+		overlay.add_theme_stylebox_override("panel", _make_highlight_style(Color(0.16, 0.78, 0.28, 0.22), Color("#52e063"), 4))
+		badge.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.25, 0.10, 0.94), Color("#74e379")))
+		badge_lbl.text = "✓ ANEXADO (%d/%d)" % [_attached_count, TOTAL_REQUIRED]
+		badge_lbl.add_theme_color_override("font_color", Color("#b8f5bc"))
+		badge.visible = true
 
-		_current_step_index += 1
-		_progress_label.text = "Anexados: %d / 4" % _current_step_index
-		_feedback_label.text = "✓ Passo %d concluído! Documento aceito no processo." % expected["step"]
+		_progress_label.text = "Anexados: %d / %d" % [_attached_count, TOTAL_REQUIRED]
+		_feedback_label.text = "✓ %s anexado ao processo!" % doc_title
 		_feedback_label.add_theme_color_override("font_color", Color("#74e379"))
 
-		if _current_step_index >= PROCESS_STEPS.size():
-			_result_desc.text = "Você montou o processo de liberação na ordem correta!\nO Jahu está liberado para seguir rumo a Gibraltar.\n(Rejeições por ordem incorreta: %d)" % _errors
-			_result_overlay.visible = true
+		if _is_step_complete(_current_step):
+			_current_step += 1
+
+		if _attached_count >= TOTAL_REQUIRED:
+			_result_desc.text = "Você montou o processo de liberação na ordem correta! O Jahu está liberado para seguir rumo a Gibraltar. (Rejeições: %d)" % _errors
+			_result_banner.visible = true
 	else:
 		_errors += 1
-		_feedback_label.text = "✗ REJEITADO! Ordem incorreta ou documento irrelevante para esta etapa."
+		if doc_step == 0:
+			_feedback_label.text = "✗ REJEITADO! %s não faz parte do processo oficial de liberação." % doc_title
+		else:
+			_feedback_label.text = "✗ REJEITADO! %s está fora da ordem correta do processo." % doc_title
 		_feedback_label.add_theme_color_override("font_color", Color("#ffb3ad"))
-		card.add_theme_stylebox_override("panel", _make_document_style(Color("#f4c7c3"), COLOR_CRIMSON))
-		status_lbl.text = "✗ REJEITADO!"
-		status_lbl.add_theme_color_override("font_color", COLOR_CRIMSON)
-		var orig_x := card.position.x
+
+		overlay.add_theme_stylebox_override("panel", _make_highlight_style(Color(0.86, 0.16, 0.14, 0.26), Color("#ef5350"), 4))
+		badge.add_theme_stylebox_override("panel", _make_panel_style(Color(0.28, 0.06, 0.05, 0.94), Color("#ef5350")))
+		badge_lbl.text = "✗ REJEITADO!"
+		badge_lbl.add_theme_color_override("font_color", Color("#ffb3ad"))
+		badge.visible = true
+
 		var tw := create_tween()
-		tw.tween_property(card, "position:x", orig_x - 8.0, 0.05)
-		tw.tween_property(card, "position:x", orig_x + 8.0, 0.05)
-		tw.tween_property(card, "position:x", orig_x, 0.05)
-		tw.tween_interval(0.45)
+		tw.tween_interval(0.65)
 		tw.tween_callback(func() -> void:
-			if is_instance_valid(card) and not card.has_meta("done"):
-				card.add_theme_stylebox_override("panel", _make_document_style(Color("#f6ead0"), Color("#8a6b42")))
-				status_lbl.text = "● SELECIONAR DOCUMENTO"
-				status_lbl.add_theme_color_override("font_color", Color("#7a5c38"))
+			if is_instance_valid(overlay) and not _attached_ids.has(doc_id):
+				badge.visible = false
+				overlay.add_theme_stylebox_override("panel", _make_highlight_style(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0))
 		)
 
 
-func _make_document_style(bg: Color, border: Color) -> StyleBoxFlat:
+func _make_highlight_style(bg: Color, border: Color, border_w: int) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
-	sb.set_border_width_all(3)
-	sb.corner_radius_top_left = 4
-	sb.corner_radius_top_right = 4
-	sb.corner_radius_bottom_left = 4
-	sb.corner_radius_bottom_right = 4
-	sb.shadow_color = Color(0, 0, 0, 0.55)
-	sb.shadow_size = 12
-	sb.shadow_offset = Vector2(3, 6)
-	sb.content_margin_left = 16
-	sb.content_margin_right = 16
-	sb.content_margin_top = 14
-	sb.content_margin_bottom = 14
+	sb.set_border_width_all(border_w)
+	sb.corner_radius_top_left = 8
+	sb.corner_radius_top_right = 8
+	sb.corner_radius_bottom_left = 8
+	sb.corner_radius_bottom_right = 8
 	return sb
 
 
@@ -465,6 +427,6 @@ func _make_panel_style(bg: Color, border: Color) -> StyleBoxFlat:
 	sb.corner_radius_bottom_right = 6
 	sb.content_margin_left = 14
 	sb.content_margin_right = 14
-	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
 	return sb

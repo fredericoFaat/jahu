@@ -1,8 +1,10 @@
 extends Control
 
-## Menu principal 2D de "Jahu: A Travessia do Atlântico".
+## Menu principal 2D de "Jahu: A Travessia do Atlântico" baseado em res://menuInicio.png.
 
-const FLIGHT_SCENE := "res://scenes/missions/ato1_genova.tscn"
+const FLIGHT_SCENE := "res://scenes/missions/mission1_genova.tscn"
+const MENU_BG_PATH := "res://menuInicio.png"
+const BASE_SIZE := Vector2(1280.0, 720.0)
 
 const COLOR_CRIMSON := Color("#7e1f1a")
 const COLOR_CRIMSON_HOVER := Color("#9b2822")
@@ -15,7 +17,16 @@ const COLOR_BORDER_DARK := Color("#7a5c38")
 const COLOR_INK := Color("#2c1d11")
 const COLOR_CREAM := Color("#f7ebd2")
 
-var _artwork: Control
+const ROUTE_STOPS: Array[Dictionary] = [
+	{"name": "GÊNOVA", "desc": "Partida original na Itália (outubro de 1926)."},
+	{"name": "ALICANTE", "desc": "Escala na costa espanhola do Mediterrâneo."},
+	{"name": "GIBRALTAR", "desc": "Saída do Mediterrâneo rumo ao Atlântico."},
+	{"name": "LAS PALMAS", "desc": "Ilhas Canárias — preparação para o oceano aberto."},
+	{"name": "CABO VERDE", "desc": "Praia / Porto Grande — última escala antes da travessia."},
+	{"name": "SÃO PAULO", "desc": "Chegada triunfal ao Brasil em 1927."}
+]
+
+var _ui_layer: Control
 var _modal_backdrop: ColorRect
 var _modal_title: Label
 var _modal_body: VBoxContainer
@@ -24,17 +35,39 @@ var _modal_body: VBoxContainer
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_background()
-	_build_artwork_layer()
-	_build_title_header()
-	_build_right_menu()
-	_build_mission_card()
+	_build_hotspot_buttons()
 	_build_modal()
+	resized.connect(_update_ui_layer_transform)
+	call_deferred("_update_ui_layer_transform")
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and _modal_backdrop and _modal_backdrop.visible:
 		_modal_backdrop.visible = false
 		get_viewport().set_input_as_handled()
+
+
+func _update_ui_layer_transform() -> void:
+	if _ui_layer == null:
+		return
+	var vp := size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		return
+	var s := maxf(vp.x / BASE_SIZE.x, vp.y / BASE_SIZE.y)
+	_ui_layer.size = BASE_SIZE
+	_ui_layer.scale = Vector2(s, s)
+	_ui_layer.position = (vp - BASE_SIZE * s) * 0.5
+
+
+func _load_texture_safe(res_path: String) -> Texture2D:
+	var tex: Texture2D = null
+	if ResourceLoader.exists(res_path):
+		tex = load(res_path) as Texture2D
+	if tex == null:
+		var img := Image.load_from_file(ProjectSettings.globalize_path(res_path))
+		if img and not img.is_empty():
+			tex = ImageTexture.create_from_image(img)
+	return tex
 
 
 func _build_background() -> void:
@@ -45,169 +78,59 @@ func _build_background() -> void:
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	var tex := load("res://assets/art/menu_bg.jpg") as Texture2D
+	var tex := _load_texture_safe(MENU_BG_PATH)
 	if tex:
 		bg.texture = tex
 	add_child(bg)
 
-
-func _build_artwork_layer() -> void:
-	var script_res := load("res://scripts/menu/menu_artwork.gd") as Script
-	_artwork = Control.new()
-	_artwork.name = "ArtworkOverlay"
-	_artwork.set_script(script_res)
-	_artwork.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_artwork)
+	_ui_layer = Control.new()
+	_ui_layer.name = "HotspotLayer"
+	_ui_layer.size = BASE_SIZE
+	add_child(_ui_layer)
 
 
-func _build_title_header() -> void:
-	var header := VBoxContainer.new()
-	header.name = "TitleHeader"
-	header.anchor_left = 0.5
-	header.anchor_right = 0.5
-	header.offset_left = -260
-	header.offset_right = 260
-	header.offset_top = 18
-	header.offset_bottom = 175
-	header.alignment = BoxContainer.ALIGNMENT_CENTER
-	header.add_theme_constant_override("separation", 4)
-	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(header)
-
-	var title := Label.new()
-	title.text = "JAHU"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 66)
-	title.add_theme_color_override("font_color", Color("#e9ca88"))
-	title.add_theme_color_override("font_shadow_color", Color(0.12, 0.07, 0.03, 0.9))
-	title.add_theme_constant_override("shadow_offset_x", 3)
-	title.add_theme_constant_override("shadow_offset_y", 3)
-	header.add_child(title)
-
-	var ribbon := PanelContainer.new()
-	ribbon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var ribbon_style := StyleBoxFlat.new()
-	ribbon_style.bg_color = COLOR_CRIMSON
-	ribbon_style.border_color = COLOR_GOLD
-	ribbon_style.set_border_width_all(2)
-	ribbon_style.content_margin_left = 26
-	ribbon_style.content_margin_right = 26
-	ribbon_style.content_margin_top = 5
-	ribbon_style.content_margin_bottom = 5
-	ribbon_style.corner_radius_top_left = 4
-	ribbon_style.corner_radius_top_right = 4
-	ribbon_style.corner_radius_bottom_left = 4
-	ribbon_style.corner_radius_bottom_right = 4
-	ribbon.add_theme_stylebox_override("panel", ribbon_style)
-	header.add_child(ribbon)
-
-	var ribbon_lbl := Label.new()
-	ribbon_lbl.text = "A TRAVESSIA DO ATLÂNTICO"
-	ribbon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ribbon_lbl.add_theme_font_size_override("font_size", 18)
-	ribbon_lbl.add_theme_color_override("font_color", COLOR_CREAM)
-	ribbon.add_child(ribbon_lbl)
-
-	var subtitle := Label.new()
-	subtitle.text = "UMA AVENTURA HISTÓRICA INTERATIVA\n◆"
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_font_size_override("font_size", 13)
-	subtitle.add_theme_color_override("font_color", Color("#f2e4c8"))
-	subtitle.add_theme_color_override("font_shadow_color", Color(0.08, 0.05, 0.02, 0.85))
-	subtitle.add_theme_constant_override("shadow_offset_x", 1)
-	subtitle.add_theme_constant_override("shadow_offset_y", 1)
-	header.add_child(subtitle)
+func _build_hotspot_buttons() -> void:
+	# Botões interativos alinhados exatamente sobre a arte de menuInicio.png (base 1280x720)
+	_add_hotspot_button(Rect2(1006, 78, 254, 64), "Continuar Expedição", _start_expedition)
+	_add_hotspot_button(Rect2(1006, 150, 254, 54), "Diário da Expedição", _open_diary_modal)
+	_add_hotspot_button(Rect2(1006, 210, 254, 54), "Rota da Viagem", _open_route_modal)
+	_add_hotspot_button(Rect2(1006, 270, 254, 54), "A Tripulação", _open_crew_modal)
+	_add_hotspot_button(Rect2(1006, 330, 254, 54), "Configurações", _open_settings_modal)
+	_add_hotspot_button(Rect2(482, 628, 280, 48), "Iniciar Missão — Gênova", _start_expedition)
 
 
-func _build_right_menu() -> void:
-	var panel := VBoxContainer.new()
-	panel.name = "MenuButtons"
-	panel.anchor_left = 1.0
-	panel.anchor_right = 1.0
-	panel.offset_left = -274
-	panel.offset_right = -26
-	panel.offset_top = 74
-	panel.offset_bottom = 426
-	panel.add_theme_constant_override("separation", 10)
-	add_child(panel)
+func _add_hotspot_button(rect: Rect2, tip: String, callback: Callable) -> void:
+	var btn := Button.new()
+	btn.position = rect.position
+	btn.size = rect.size
+	btn.tooltip_text = tip
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
-	var btn_continue := _make_menu_button("▶  CONTINUAR EXPEDIÇÃO", true, 68)
-	btn_continue.pressed.connect(_start_expedition)
-	panel.add_child(btn_continue)
+	var empty := StyleBoxEmpty.new()
+	var hover_sb := StyleBoxFlat.new()
+	hover_sb.bg_color = Color(1.0, 0.94, 0.72, 0.16)
+	hover_sb.border_color = Color(0.96, 0.84, 0.50, 0.92)
+	hover_sb.set_border_width_all(2)
+	hover_sb.corner_radius_top_left = 8
+	hover_sb.corner_radius_top_right = 8
+	hover_sb.corner_radius_bottom_left = 8
+	hover_sb.corner_radius_bottom_right = 8
 
-	var btn_diary := _make_menu_button("DIÁRIO DA EXPEDIÇÃO", false, 56)
-	btn_diary.pressed.connect(_open_diary_modal)
-	panel.add_child(btn_diary)
+	var press_sb := StyleBoxFlat.new()
+	press_sb.bg_color = Color(0.18, 0.08, 0.04, 0.24)
+	press_sb.border_color = COLOR_GOLD
+	press_sb.set_border_width_all(2)
+	press_sb.corner_radius_top_left = 8
+	press_sb.corner_radius_top_right = 8
+	press_sb.corner_radius_bottom_left = 8
+	press_sb.corner_radius_bottom_right = 8
 
-	var btn_route := _make_menu_button("ROTA DA VIAGEM", false, 56)
-	btn_route.pressed.connect(_open_route_modal)
-	panel.add_child(btn_route)
-
-	var btn_crew := _make_menu_button("A TRIPULAÇÃO", false, 56)
-	btn_crew.pressed.connect(_open_crew_modal)
-	panel.add_child(btn_crew)
-
-	var btn_settings := _make_menu_button("CONFIGURAÇÕES", false, 56)
-	btn_settings.pressed.connect(_open_settings_modal)
-	panel.add_child(btn_settings)
-
-
-func _build_mission_card() -> void:
-	var card := PanelContainer.new()
-	card.name = "MissionCard"
-	card.anchor_left = 0.5
-	card.anchor_right = 0.5
-	card.anchor_top = 1.0
-	card.anchor_bottom = 1.0
-	card.offset_left = -280
-	card.offset_right = 155
-	card.offset_top = -188
-	card.offset_bottom = -20
-
-	var card_style := StyleBoxFlat.new()
-	card_style.bg_color = Color("#ead7b2")
-	card_style.border_color = Color("#b08f5a")
-	card_style.set_border_width_all(2)
-	card_style.shadow_color = Color(0, 0, 0, 0.45)
-	card_style.shadow_size = 8
-	card_style.shadow_offset = Vector2(0, 4)
-	card_style.content_margin_left = 24
-	card_style.content_margin_right = 24
-	card_style.content_margin_top = 12
-	card_style.content_margin_bottom = 14
-	card.add_theme_stylebox_override("panel", card_style)
-	add_child(card)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 6)
-	card.add_child(vbox)
-
-	var header := Label.new()
-	header.text = "———  PRÓXIMA MISSÃO  ———"
-	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	header.add_theme_font_size_override("font_size", 14)
-	header.add_theme_color_override("font_color", COLOR_INK)
-	vbox.add_child(header)
-
-	var city := Label.new()
-	city.text = "GÊNOVA"
-	add_theme_color_override_safe(city, Color("#8b251c"))
-	city.add_theme_font_size_override("font_size", 24)
-	vbox.add_child(city)
-
-	var desc := Label.new()
-	desc.text = "Preparar o Jahu e a expedição para a grande travessia."
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc.add_theme_font_size_override("font_size", 14)
-	desc.add_theme_color_override("font_color", Color("#3b2717"))
-	vbox.add_child(desc)
-
-	var start_btn := _make_menu_button("INICIAR MISSÃO  >>", true, 40)
-	start_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	start_btn.custom_minimum_size = Vector2(250, 40)
-	start_btn.pressed.connect(_start_expedition)
-	vbox.add_child(start_btn)
+	btn.add_theme_stylebox_override("normal", empty)
+	btn.add_theme_stylebox_override("hover", hover_sb)
+	btn.add_theme_stylebox_override("pressed", press_sb)
+	btn.add_theme_stylebox_override("focus", hover_sb)
+	btn.pressed.connect(callback)
+	_ui_layer.add_child(btn)
 
 
 func _build_modal() -> void:
@@ -331,28 +254,21 @@ func _open_diary_modal() -> void:
 func _open_route_modal() -> void:
 	_clear_modal_body()
 	_modal_title.text = "ROTA DA VIAGEM"
-	_add_modal_text("Selecione uma escala para destacar no mapa:")
-	var stops: Array = _artwork.get("ROUTE_STOPS")
-	for i in range(stops.size()):
-		var stop: Dictionary = stops[i]
-		var btn := _make_menu_button("%d. %s — %s" % [i + 1, stop["name"], stop["desc"]], false, 34)
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var idx := i
-		btn.pressed.connect(func() -> void:
-			_artwork.set("highlighted_stop", idx)
-			_artwork.queue_redraw()
-		)
-		_modal_body.add_child(btn)
+	_add_modal_text("Etapas históricas da travessia do Atlântico Sul:")
+	for i in range(ROUTE_STOPS.size()):
+		var stop: Dictionary = ROUTE_STOPS[i]
+		_add_modal_text("%d. %s — %s" % [i + 1, stop["name"], stop["desc"]])
 	_modal_backdrop.visible = true
 
 
 func _open_crew_modal() -> void:
 	_clear_modal_body()
 	_modal_title.text = "A TRIPULAÇÃO"
-	_add_modal_text("• João Ribeiro de Barros — Comandante e idealizador da expedição.", COLOR_CRIMSON)
-	_add_modal_text("• Newton Braga — Navegador e co-piloto.", COLOR_INK)
+	_add_modal_text("• Cmt João Ribeiro de Barros — Comandante e idealizador da expedição.", COLOR_CRIMSON)
+	_add_modal_text("• Cap Newton Braga — Navegador.", COLOR_INK)
 	_add_modal_text("• Vasco Cinquini — Mecânico de voo.", COLOR_INK)
-	_add_modal_text("• João Negrão — Co-piloto (integrou a etapa final a partir de Cabo Verde).", COLOR_INK)
+	_add_modal_text("• Arthur Cunha — Co-piloto na etapa europeia.", COLOR_INK)
+	_add_modal_text("• Cap João Negrão — Co-piloto na travessia atlântica a partir de Cabo Verde.", COLOR_INK)
 	_modal_backdrop.visible = true
 
 
@@ -382,7 +298,3 @@ func _open_settings_modal() -> void:
 	)
 	_modal_body.add_child(vol)
 	_modal_backdrop.visible = true
-
-
-func add_theme_color_override_safe(lbl: Label, col: Color) -> void:
-	lbl.add_theme_color_override("font_color", col)

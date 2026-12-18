@@ -5,6 +5,7 @@ extends Control
 
 const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const NEXT_MISSION_SCENE := "res://scenes/game/flight_2d.tscn"
+const PLANNING_ART_PATH := "res://assets/art/ato1_area_planejamento_jahu.jpg"
 const ROUND_DURATION := 5.0
 const REQUIRED_COUNT_PER_ROUND := 3
 const UNNECESSARY_COUNT_PER_ROUND := 3
@@ -51,6 +52,9 @@ var _result_title: Label
 var _result_desc: Label
 var _next_btn: Button
 var _retry_btn: Button
+
+var _success_banner: PanelContainer
+var _success_desc: Label
 
 var _spawned_items: Array[DraggableItem] = []
 
@@ -120,7 +124,7 @@ func _build_hud() -> void:
 	hbox.add_child(title_box)
 
 	var title := Label.new()
-	title.text = "ATO 1 — O SONHO E A RESISTÊNCIA (GÊNOVA)"
+	title.text = "MISSÃO 1 — O SONHO E A RESISTÊNCIA (GÊNOVA)"
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", COLOR_GOLD)
 	title_box.add_child(title)
@@ -163,6 +167,7 @@ func _build_playfield() -> void:
 	var left_lbl := Label.new()
 	left_lbl.text = "OBJETOS DISPONÍVEIS (ARRASTE OS ESSENCIAIS PARA A DIREITA)"
 	left_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	left_lbl.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	left_lbl.add_theme_font_size_override("font_size", 14)
 	left_lbl.add_theme_color_override("font_color", COLOR_GOLD)
 	left_panel.add_child(left_lbl)
@@ -176,7 +181,7 @@ func _build_playfield() -> void:
 	add_child(_drop_zone)
 
 	var drop_vbox := VBoxContainer.new()
-	drop_vbox.add_theme_constant_override("separation", 12)
+	drop_vbox.add_theme_constant_override("separation", 10)
 	_drop_zone.add_child(drop_vbox)
 
 	var drop_title := Label.new()
@@ -194,12 +199,41 @@ func _build_playfield() -> void:
 	drop_sub.add_theme_color_override("font_color", COLOR_INK)
 	drop_vbox.add_child(drop_sub)
 
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	drop_vbox.add_child(spacer)
+	var hangar_frame := PanelContainer.new()
+	hangar_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hangar_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var frame_sb := StyleBoxFlat.new()
+	frame_sb.bg_color = Color("#e8d5ae")
+	frame_sb.border_color = Color("#c4a36e")
+	frame_sb.set_border_width_all(2)
+	frame_sb.corner_radius_top_left = 6
+	frame_sb.corner_radius_top_right = 6
+	frame_sb.corner_radius_bottom_left = 6
+	frame_sb.corner_radius_bottom_right = 6
+	frame_sb.content_margin_left = 4
+	frame_sb.content_margin_right = 4
+	frame_sb.content_margin_top = 4
+	frame_sb.content_margin_bottom = 4
+	hangar_frame.add_theme_stylebox_override("panel", frame_sb)
+	drop_vbox.add_child(hangar_frame)
+
+	var hangar_art := TextureRect.new()
+	hangar_art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hangar_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hangar_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hangar_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var hangar_tex := load(PLANNING_ART_PATH) as Texture2D
+	if hangar_tex == null:
+		var img := Image.load_from_file(ProjectSettings.globalize_path(PLANNING_ART_PATH))
+		if img and not img.is_empty():
+			hangar_tex = ImageTexture.create_from_image(img)
+	if hangar_tex:
+		hangar_art.texture = hangar_tex
+	hangar_frame.add_child(hangar_art)
 
 	_feedback_label = Label.new()
 	_feedback_label.text = ""
+	_feedback_label.custom_minimum_size = Vector2(0, 24)
 	_feedback_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_feedback_label.add_theme_font_size_override("font_size", 16)
 	_feedback_label.add_theme_color_override("font_color", COLOR_CRIMSON)
@@ -232,7 +266,7 @@ func _build_briefing_overlay() -> void:
 	panel.add_child(vbox)
 
 	var h := Label.new()
-	h.text = "ATO 1 — O SONHO E A RESISTÊNCIA"
+	h.text = "MISSÃO 1 — O SONHO E A RESISTÊNCIA"
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	h.add_theme_font_size_override("font_size", 28)
 	h.add_theme_color_override("font_color", COLOR_CRIMSON)
@@ -309,7 +343,7 @@ func _build_result_overlay() -> void:
 	_next_btn = _make_button("PRÓXIMA MISSÃO >>", true, 48)
 	_next_btn.custom_minimum_size = Vector2(240, 48)
 	_next_btn.pressed.connect(func() -> void:
-		RouteState.setup_flight(0, "res://scenes/missions/ato2_sabotagem.tscn", "INICIAR ATO 2 >>")
+		RouteState.setup_flight(0, "res://scenes/missions/mission2_sabotagem.tscn", "INICIAR MISSÃO 2 >>")
 		get_tree().change_scene_to_file(NEXT_MISSION_SCENE)
 	)
 	btn_row.add_child(_next_btn)
@@ -320,16 +354,70 @@ func _build_result_overlay() -> void:
 	menu_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file(MENU_SCENE))
 	vbox.add_child(menu_btn)
 
+	# Faixa inferior de conclusão com sucesso (sem sombreamento, mantendo o resultado visível)
+	_success_banner = PanelContainer.new()
+	_success_banner.anchor_left = 0.0
+	_success_banner.anchor_right = 1.0
+	_success_banner.anchor_top = 1.0
+	_success_banner.anchor_bottom = 1.0
+	_success_banner.offset_left = 18
+	_success_banner.offset_right = -18
+	_success_banner.offset_top = -124
+	_success_banner.offset_bottom = -14
+	_success_banner.visible = false
+	_success_banner.add_theme_stylebox_override("panel", _make_panel_style(COLOR_PARCHMENT, COLOR_GOLD))
+	add_child(_success_banner)
+
+	var banner_hbox := HBoxContainer.new()
+	banner_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	banner_hbox.add_theme_constant_override("separation", 18)
+	_success_banner.add_child(banner_hbox)
+
+	var banner_text := VBoxContainer.new()
+	banner_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	banner_text.alignment = BoxContainer.ALIGNMENT_CENTER
+	banner_text.add_theme_constant_override("separation", 4)
+	banner_hbox.add_child(banner_text)
+
+	var banner_title := Label.new()
+	banner_title.text = "✓ PLANEJAMENTO CONCLUÍDO!"
+	banner_title.add_theme_font_size_override("font_size", 20)
+	banner_title.add_theme_color_override("font_color", Color("#1f571e"))
+	banner_text.add_child(banner_title)
+
+	_success_desc = Label.new()
+	_success_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_success_desc.add_theme_font_size_override("font_size", 14)
+	_success_desc.add_theme_color_override("font_color", COLOR_INK)
+	banner_text.add_child(_success_desc)
+
+	var banner_next := _make_button("PRÓXIMA MISSÃO >>", true, 46)
+	banner_next.custom_minimum_size = Vector2(220, 46)
+	banner_next.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	banner_next.pressed.connect(func() -> void:
+		RouteState.setup_flight(0, "res://scenes/missions/mission2_sabotagem.tscn", "INICIAR MISSÃO 2 >>")
+		get_tree().change_scene_to_file(NEXT_MISSION_SCENE)
+	)
+	banner_hbox.add_child(banner_next)
+
+	var banner_menu := _make_button("MENU", false, 46)
+	banner_menu.custom_minimum_size = Vector2(120, 46)
+	banner_menu.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	banner_menu.pressed.connect(func() -> void: get_tree().change_scene_to_file(MENU_SCENE))
+	banner_hbox.add_child(banner_menu)
+
 
 func _show_briefing() -> void:
 	_phase_playing = false
 	_briefing_overlay.visible = true
 	_result_overlay.visible = false
+	_success_banner.visible = false
 
 
 func _start_round() -> void:
 	_briefing_overlay.visible = false
 	_result_overlay.visible = false
+	_success_banner.visible = false
 	_feedback_label.text = ""
 	_time_left = ROUND_DURATION
 	_placed_required = 0
@@ -398,7 +486,7 @@ func _on_item_dropped(item: DraggableItem, drop_pos: Vector2) -> void:
 		item.mark_placed()
 		_placed_required += 1
 		var slot_x := 694.0 + (_placed_required - 1) * 182.0
-		var slot_y := 320.0
+		var slot_y := 456.0
 		var tw := create_tween()
 		tw.tween_property(item, "position", Vector2(slot_x, slot_y), 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		_feedback_label.text = "✓ %s adicionado ao planejamento!" % item.item_title
@@ -419,15 +507,14 @@ func _end_round(victory: bool) -> void:
 		if is_instance_valid(item):
 			item.can_drag = false
 
-	_result_overlay.visible = true
 	var req_list := ", ".join(_current_required_names)
 	if victory:
-		_result_title.text = "PLANEJAMENTO CONCLUÍDO!"
-		_result_title.add_theme_color_override("font_color", Color("#1f571e"))
-		_result_desc.text = "Excelente! Você separou os materiais necessários (%s) em %.1f s.\nCom os recursos organizados e sem peso supérfluo, João Ribeiro de Barros e o Jahu estão prontos para iniciar a travessia!" % [req_list, ROUND_DURATION - _time_left]
-		_next_btn.visible = true
-		_retry_btn.visible = false
+		_result_overlay.visible = false
+		_success_desc.text = "Excelente! Você separou os materiais necessários (%s) em %.1f s. João Ribeiro de Barros e o Jahu estão prontos para iniciar a travessia!" % [req_list, ROUND_DURATION - _time_left]
+		_success_banner.visible = true
 	else:
+		_success_banner.visible = false
+		_result_overlay.visible = true
 		_result_title.text = "TEMPO ESGOTADO!"
 		_result_title.add_theme_color_override("font_color", COLOR_CRIMSON)
 		_result_desc.text = "Você colocou %d de %d materiais necessários nos 5 segundos.\nNesta tentativa, os itens necessários eram: %s.\nTente novamente — novos itens serão sorteados!" % [_placed_required, REQUIRED_COUNT_PER_ROUND, req_list]

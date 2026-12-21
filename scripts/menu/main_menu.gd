@@ -41,6 +41,12 @@ func _ready() -> void:
 	call_deferred("_update_ui_layer_transform")
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if _modal_backdrop and _modal_backdrop.visible:
+			_modal_backdrop.visible = false
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and _modal_backdrop and _modal_backdrop.visible:
 		_modal_backdrop.visible = false
@@ -48,15 +54,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _update_ui_layer_transform() -> void:
-	if _ui_layer == null:
-		return
-	var vp := size
-	if vp.x <= 0.0 or vp.y <= 0.0:
-		return
-	var s := maxf(vp.x / BASE_SIZE.x, vp.y / BASE_SIZE.y)
-	_ui_layer.size = BASE_SIZE
-	_ui_layer.scale = Vector2(s, s)
-	_ui_layer.position = (vp - BASE_SIZE * s) * 0.5
+	RouteState.fit_layer_to_viewport(_ui_layer, size, BASE_SIZE)
 
 
 func _load_texture_safe(res_path: String) -> Texture2D:
@@ -71,27 +69,14 @@ func _load_texture_safe(res_path: String) -> Texture2D:
 
 
 func _build_background() -> void:
-	if has_node("Background"):
+	if has_node("HotspotLayer"):
 		return
-	var bg := TextureRect.new()
-	bg.name = "Background"
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	var tex := _load_texture_safe(MENU_BG_PATH)
-	if tex:
-		bg.texture = tex
-	add_child(bg)
-
-	_ui_layer = Control.new()
-	_ui_layer.name = "HotspotLayer"
-	_ui_layer.size = BASE_SIZE
-	add_child(_ui_layer)
+	_ui_layer = RouteState.build_fitted_backdrop(self, tex, BASE_SIZE, "HotspotLayer")
 
 
 func _build_hotspot_buttons() -> void:
 	# Botões interativos alinhados exatamente sobre a arte de menuInicio.png (base 1280x720)
-	_add_hotspot_button(Rect2(1006, 78, 254, 64), "Continuar Expedição", _start_expedition)
 	_add_hotspot_button(Rect2(1006, 150, 254, 54), "Diário da Expedição", _open_diary_modal)
 	_add_hotspot_button(Rect2(1006, 210, 254, 54), "Rota da Viagem", _open_route_modal)
 	_add_hotspot_button(Rect2(1006, 270, 254, 54), "A Tripulação", _open_crew_modal)
@@ -139,14 +124,20 @@ func _build_modal() -> void:
 	_modal_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_modal_backdrop.color = Color(0.05, 0.04, 0.03, 0.72)
 	_modal_backdrop.visible = false
+	_modal_backdrop.gui_input.connect(func(ev: InputEvent) -> void:
+		if (ev is InputEventMouseButton and ev.pressed) or (ev is InputEventScreenTouch and ev.pressed):
+			_modal_backdrop.visible = false
+	)
 	add_child(_modal_backdrop)
 
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_modal_backdrop.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(560, 340)
+	panel.custom_minimum_size = Vector2(580, 360)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var style := StyleBoxFlat.new()
 	style.bg_color = COLOR_PARCHMENT
 	style.border_color = COLOR_GOLD
@@ -170,14 +161,21 @@ func _build_modal() -> void:
 	_modal_title.add_theme_color_override("font_color", COLOR_CRIMSON)
 	root.add_child(_modal_title)
 
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.custom_minimum_size = Vector2(520, 220)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+
 	_modal_body = VBoxContainer.new()
+	_modal_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_modal_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_modal_body.add_theme_constant_override("separation", 8)
-	root.add_child(_modal_body)
+	scroll.add_child(_modal_body)
 
-	var close_btn := _make_menu_button("FECHAR", true, 40)
+	var close_btn := _make_menu_button("FECHAR", true, 48)
 	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	close_btn.custom_minimum_size = Vector2(160, 40)
+	close_btn.custom_minimum_size = Vector2(180, 48)
 	close_btn.pressed.connect(func() -> void: _modal_backdrop.visible = false)
 	root.add_child(close_btn)
 
@@ -276,19 +274,21 @@ func _open_settings_modal() -> void:
 	_clear_modal_body()
 	_modal_title.text = "CONFIGURAÇÕES"
 
-	var fs_check := CheckBox.new()
-	fs_check.text = "Tela Cheia (Fullscreen)"
-	fs_check.button_pressed = DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-	fs_check.add_theme_color_override("font_color", COLOR_INK)
-	fs_check.toggled.connect(func(pressed: bool) -> void:
-		DisplayServer.window_set_mode(
-			DisplayServer.WINDOW_MODE_FULLSCREEN if pressed else DisplayServer.WINDOW_MODE_WINDOWED
+	if not RouteState.is_mobile():
+		var fs_check := CheckBox.new()
+		fs_check.text = "Tela Cheia (Fullscreen)"
+		fs_check.button_pressed = DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+		fs_check.add_theme_color_override("font_color", COLOR_INK)
+		fs_check.toggled.connect(func(pressed: bool) -> void:
+			DisplayServer.window_set_mode(
+				DisplayServer.WINDOW_MODE_FULLSCREEN if pressed else DisplayServer.WINDOW_MODE_WINDOWED
+			)
 		)
-	)
-	_modal_body.add_child(fs_check)
+		_modal_body.add_child(fs_check)
 
 	_add_modal_text("Volume Geral:")
 	var vol := HSlider.new()
+	vol.custom_minimum_size = Vector2(0, 36)
 	vol.min_value = 0.0
 	vol.max_value = 1.0
 	vol.step = 0.05

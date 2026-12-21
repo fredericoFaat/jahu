@@ -37,6 +37,8 @@ var _time_left: float = ROUND_DURATION
 var _placed_required: int = 0
 var _current_required_names: Array[String] = []
 
+var _top_bar: PanelContainer
+var _left_panel: PanelContainer
 var _items_layer: Control
 var _drop_zone: PanelContainer
 var _timer_label: Label
@@ -68,6 +70,47 @@ func _ready() -> void:
 	_build_briefing_overlay()
 	_build_result_overlay()
 	_show_briefing()
+	resized.connect(_apply_responsive_layout)
+	call_deferred("_apply_responsive_layout")
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		get_tree().change_scene_to_file(MENU_SCENE)
+
+
+func _apply_responsive_layout() -> void:
+	var safe := RouteState.get_safe_margins(get_viewport())
+	var ml := float(safe["left"])
+	var mr := float(safe["right"])
+	var mt := float(safe["top"])
+	var mb := float(safe["bottom"])
+
+	if is_instance_valid(_top_bar):
+		_top_bar.offset_left = 18.0 + ml
+		_top_bar.offset_right = -18.0 - mr
+		_top_bar.offset_top = 12.0 + mt
+		_top_bar.offset_bottom = 94.0 + mt
+
+	if is_instance_valid(_left_panel):
+		_left_panel.offset_left = 18.0 + ml
+		_left_panel.offset_top = 108.0 + mt
+		_left_panel.offset_right = -10.0
+		_left_panel.offset_bottom = -18.0 - mb
+
+	if is_instance_valid(_drop_zone):
+		_drop_zone.offset_left = 10.0
+		_drop_zone.offset_top = 108.0 + mt
+		_drop_zone.offset_right = -18.0 - mr
+		_drop_zone.offset_bottom = -18.0 - mb
+
+	if is_instance_valid(_success_banner):
+		_success_banner.offset_left = 18.0 + ml
+		_success_banner.offset_right = -18.0 - mr
+		_success_banner.offset_bottom = -14.0 - mb
+		_success_banner.offset_top = -124.0 - mb
+
+	_relayout_spawned_items()
 
 
 func _process(delta: float) -> void:
@@ -101,18 +144,18 @@ func _build_background() -> void:
 
 
 func _build_hud() -> void:
-	var top_bar := PanelContainer.new()
-	top_bar.anchor_right = 1.0
-	top_bar.offset_left = 18
-	top_bar.offset_right = -18
-	top_bar.offset_top = 14
-	top_bar.offset_bottom = 96
-	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color("#24170f"), COLOR_GOLD))
-	add_child(top_bar)
+	_top_bar = PanelContainer.new()
+	_top_bar.anchor_right = 1.0
+	_top_bar.offset_left = 18
+	_top_bar.offset_right = -18
+	_top_bar.offset_top = 14
+	_top_bar.offset_bottom = 96
+	_top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color("#24170f"), COLOR_GOLD))
+	add_child(_top_bar)
 
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 18)
-	top_bar.add_child(hbox)
+	_top_bar.add_child(hbox)
 
 	var back_btn := _make_button("← MENU", false, 44)
 	back_btn.custom_minimum_size = Vector2(115, 44)
@@ -156,13 +199,17 @@ func _build_hud() -> void:
 
 
 func _build_playfield() -> void:
-	var left_panel := PanelContainer.new()
-	left_panel.offset_left = 24
-	left_panel.offset_top = 112
-	left_panel.offset_right = 624
-	left_panel.offset_bottom = 694
-	left_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.1, 0.07, 0.72), Color("#8a6b42")))
-	add_child(left_panel)
+	_left_panel = PanelContainer.new()
+	_left_panel.anchor_left = 0.0
+	_left_panel.anchor_top = 0.0
+	_left_panel.anchor_right = 0.49
+	_left_panel.anchor_bottom = 1.0
+	_left_panel.offset_left = 18
+	_left_panel.offset_top = 108
+	_left_panel.offset_right = -10
+	_left_panel.offset_bottom = -18
+	_left_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.1, 0.07, 0.72), Color("#8a6b42")))
+	add_child(_left_panel)
 
 	var left_lbl := Label.new()
 	left_lbl.text = "OBJETOS DISPONÍVEIS (ARRASTE OS ESSENCIAIS PARA A DIREITA)"
@@ -170,13 +217,17 @@ func _build_playfield() -> void:
 	left_lbl.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	left_lbl.add_theme_font_size_override("font_size", 14)
 	left_lbl.add_theme_color_override("font_color", COLOR_GOLD)
-	left_panel.add_child(left_lbl)
+	_left_panel.add_child(left_lbl)
 
 	_drop_zone = PanelContainer.new()
-	_drop_zone.offset_left = 656
-	_drop_zone.offset_top = 112
-	_drop_zone.offset_right = 1256
-	_drop_zone.offset_bottom = 694
+	_drop_zone.anchor_left = 0.51
+	_drop_zone.anchor_top = 0.0
+	_drop_zone.anchor_right = 1.0
+	_drop_zone.anchor_bottom = 1.0
+	_drop_zone.offset_left = 10
+	_drop_zone.offset_top = 108
+	_drop_zone.offset_right = -18
+	_drop_zone.offset_bottom = -18
 	_drop_zone.add_theme_stylebox_override("panel", _make_panel_style(Color("#e8d5ae"), COLOR_GOLD))
 	add_child(_drop_zone)
 
@@ -450,23 +501,58 @@ func _spawn_items() -> void:
 
 	round_items.shuffle()
 
-	var start_x := 46.0
-	var start_y := 164.0
-	var step_x := 190.0
-	var step_y := 178.0
-
 	for i in range(round_items.size()):
-		var col := i % 3
-		var row := int(i / 3)
 		var item := DraggableItem.new()
 		item.setup(round_items[i])
-		var pos := Vector2(start_x + col * step_x, start_y + row * step_y)
+		var pos := _get_grid_slot_pos(i)
 		item.position = pos
 		item.home_position = pos
 		item.can_drag = true
 		item.drag_ended.connect(_on_item_dropped)
 		_items_layer.add_child(item)
 		_spawned_items.append(item)
+
+
+func _get_grid_slot_pos(index: int) -> Vector2:
+	var col := index % 3
+	var row := int(index / 3)
+	var rect := _left_panel.get_rect()
+	var card_w := 156.0
+	var card_h := 156.0
+	var inner_w := maxf(rect.size.x - 36.0, card_w * 3.0)
+	var inner_h := maxf(rect.size.y - 76.0, card_h * 2.0)
+	var gap_x := (inner_w - card_w * 3.0) * 0.25
+	var gap_y := minf((inner_h - card_h * 2.0) / 3.0, 42.0)
+	var start_x := rect.position.x + 18.0 + gap_x
+	var start_y := rect.position.y + 52.0 + gap_y
+	return Vector2(start_x + col * (card_w + gap_x), start_y + row * (card_h + gap_y))
+
+
+func _get_placed_slot_pos(slot_index: int) -> Vector2:
+	var rect := _drop_zone.get_rect()
+	var card_w := 156.0
+	var inner_w := maxf(rect.size.x - 36.0, card_w * 3.0)
+	var gap_x := (inner_w - card_w * 3.0) * 0.25
+	var slot_x := rect.position.x + 18.0 + gap_x + float(slot_index) * (card_w + gap_x)
+	var slot_y := rect.end.y - 206.0
+	return Vector2(slot_x, slot_y)
+
+
+func _relayout_spawned_items() -> void:
+	if not is_instance_valid(_left_panel) or not is_instance_valid(_drop_zone):
+		return
+	var placed_idx := 0
+	for i in range(_spawned_items.size()):
+		var item := _spawned_items[i]
+		if not is_instance_valid(item):
+			continue
+		var grid_pos := _get_grid_slot_pos(i)
+		item.home_position = grid_pos
+		if item.is_placed:
+			item.position = _get_placed_slot_pos(placed_idx)
+			placed_idx += 1
+		else:
+			item.position = grid_pos
 
 
 func _on_item_dropped(item: DraggableItem, drop_pos: Vector2) -> void:
@@ -485,10 +571,9 @@ func _on_item_dropped(item: DraggableItem, drop_pos: Vector2) -> void:
 	if item.is_required:
 		item.mark_placed()
 		_placed_required += 1
-		var slot_x := 694.0 + (_placed_required - 1) * 182.0
-		var slot_y := 456.0
+		var target_pos := _get_placed_slot_pos(_placed_required - 1)
 		var tw := create_tween()
-		tw.tween_property(item, "position", Vector2(slot_x, slot_y), 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(item, "position", target_pos, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		_feedback_label.text = "✓ %s adicionado ao planejamento!" % item.item_title
 		_feedback_label.add_theme_color_override("font_color", Color("#1f571e"))
 		_update_count_ui()

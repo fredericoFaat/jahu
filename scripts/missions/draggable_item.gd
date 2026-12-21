@@ -14,6 +14,7 @@ var can_drag: bool = false
 var home_position: Vector2 = Vector2.ZERO
 
 var _dragging: bool = false
+var _active_touch_index: int = -1
 var _drag_offset: Vector2 = Vector2.ZERO
 var _icon_rect: TextureRect
 var _title_label: Label
@@ -70,28 +71,59 @@ func _gui_input(event: InputEvent) -> void:
 	if not can_drag or is_placed:
 		return
 
-	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed:
-				_dragging = true
-				_drag_offset = global_position - mb.global_position
-				z_index = 50
-				scale = Vector2(1.06, 1.06)
-				drag_started.emit(self)
-				accept_event()
-			elif _dragging:
-				_finish_drag(mb.global_position)
-				accept_event()
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed and not _dragging:
+			_start_drag(st.position + global_position, st.index)
+			accept_event()
+		return
 
-	elif event is InputEventMouseMotion and _dragging:
-		var mm := event as InputEventMouseMotion
-		global_position = mm.global_position + _drag_offset
-		accept_event()
+	if event is InputEventMouseButton and _active_touch_index == -1:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and not _dragging:
+			_start_drag(mb.global_position, -1)
+			accept_event()
+
+
+func _input(event: InputEvent) -> void:
+	if not _dragging:
+		return
+
+	if _active_touch_index != -1:
+		if event is InputEventScreenDrag:
+			var sd := event as InputEventScreenDrag
+			if sd.index == _active_touch_index:
+				global_position = sd.position + _drag_offset
+				get_viewport().set_input_as_handled()
+		elif event is InputEventScreenTouch:
+			var st := event as InputEventScreenTouch
+			if not st.pressed and st.index == _active_touch_index:
+				_finish_drag(st.position)
+				get_viewport().set_input_as_handled()
+	else:
+		if event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			global_position = mm.global_position + _drag_offset
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+				_finish_drag(mb.global_position)
+				get_viewport().set_input_as_handled()
+
+
+func _start_drag(pointer_global_pos: Vector2, touch_idx: int) -> void:
+	_dragging = true
+	_active_touch_index = touch_idx
+	_drag_offset = global_position - pointer_global_pos
+	z_index = 50
+	scale = Vector2(1.08, 1.08)
+	drag_started.emit(self)
 
 
 func _finish_drag(drop_pos: Vector2) -> void:
 	_dragging = false
+	_active_touch_index = -1
 	z_index = 0
 	scale = Vector2.ONE
 	drag_ended.emit(self, drop_pos)

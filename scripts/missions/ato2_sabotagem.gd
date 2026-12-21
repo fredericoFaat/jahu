@@ -105,7 +105,10 @@ var _distractor_label_entries: Dictionary = {}
 var _mistakes: int = 0
 
 var _play_layer: Control
+var _atmosphere_layer: Control
 var _labels_layer: Control
+var _top_bar: PanelContainer
+var _checklist_bar: PanelContainer
 var _feedback_label: Label
 var _count_label: Label
 
@@ -151,6 +154,316 @@ class GroundShadow extends Control:
 		draw_colored_polygon(pts, Color(0.04, 0.03, 0.02, 0.48))
 
 
+class WorkshopAtmosphere extends Control:
+	## Efeitos ambientais contínuos em loop na oficina: fumaça, vapor, óleo pingando,
+	## brisa entrando pelas janelas, luzes piscando, faíscas elétricas e poeira iluminada.
+	const LAMPS: Array[Dictionary] = [
+		{"pos": Vector2(149.0, 219.0), "cone_w": 170.0, "cone_h": 270.0, "radius": 34.0, "phase": 0.4, "flicker_rate": 1.0},
+		{"pos": Vector2(374.0, 108.0), "cone_w": 290.0, "cone_h": 410.0, "radius": 52.0, "phase": 2.1, "flicker_rate": 1.35},
+		{"pos": Vector2(948.0, 92.0), "cone_w": 330.0, "cone_h": 440.0, "radius": 56.0, "phase": 4.3, "flicker_rate": 1.65}
+	]
+
+	const SMOKE_EMITTERS: Array[Dictionary] = [
+		{"pos": Vector2(855.0, 326.0), "rate": 0.34, "kind": "smoke"}, # Motor radial (topo)
+		{"pos": Vector2(812.0, 392.0), "rate": 0.46, "kind": "smoke"}, # Motor radial (cilindros)
+		{"pos": Vector2(562.0, 106.0), "rate": 0.65, "kind": "steam"}, # Válvula da tubulação esquerda
+		{"pos": Vector2(905.0, 250.0), "rate": 0.72, "kind": "steam"}  # Registro da tubulação direita
+	]
+
+	const OIL_DRIPS: Array[Dictionary] = [
+		{"start": Vector2(812.0, 488.0), "end_y": 648.0, "interval": 1.85, "offset": 0.2, "puddle": true},
+		{"start": Vector2(886.0, 466.0), "end_y": 534.0, "interval": 2.40, "offset": 1.1, "puddle": false},
+		{"start": Vector2(928.0, 282.0), "end_y": 402.0, "interval": 3.10, "offset": 0.6, "puddle": false},
+		{"start": Vector2(436.0, 434.0), "end_y": 566.0, "interval": 2.75, "offset": 1.7, "puddle": true}
+	]
+
+	var _time: float = 0.0
+	var _smoke_timers: Array[float] = []
+	var _smoke_particles: Array[Dictionary] = []
+	var _drip_states: Array[Dictionary] = []
+	var _ripples: Array[Dictionary] = []
+	var _dust_motes: Array[Dictionary] = []
+	var _wind_streaks: Array[Dictionary] = []
+	var _sparks: Array[Dictionary] = []
+	var _lamp_intensities: Array[float] = [1.0, 1.0, 1.0]
+	var _flicker_cooldowns: Array[float] = [3.2, 1.8, 2.5]
+	var _flicker_bursts: Array[float] = [0.0, 0.0, 0.0]
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for e in SMOKE_EMITTERS:
+			_smoke_timers.append(randf_range(0.0, float(e["rate"])))
+
+		for d in OIL_DRIPS:
+			_drip_states.append({
+				"phase": "wait",
+				"timer": float(d["offset"]),
+				"y": float(d["start"].y),
+				"vy": 0.0,
+				"stretch": 1.0
+			})
+
+		for i in range(42):
+			_dust_motes.append({
+				"pos": Vector2(randf_range(35.0, 1245.0), randf_range(95.0, 620.0)),
+				"vx": randf_range(6.0, 22.0),
+				"vy": randf_range(-5.0, 5.0),
+				"r": randf_range(1.1, 2.4),
+				"phase": randf_range(0.0, TAU)
+			})
+
+		for i in range(6):
+			_wind_streaks.append({
+				"pos": Vector2(randf_range(20.0, 1180.0), randf_range(210.0, 650.0)),
+				"len": randf_range(75.0, 145.0),
+				"speed": randf_range(75.0, 130.0),
+				"phase": randf_range(0.0, TAU),
+				"alpha": randf_range(0.045, 0.095)
+			})
+
+	func _process(delta: float) -> void:
+		_time += delta
+		_update_lamps(delta)
+		_update_smoke(delta)
+		_update_oil_drips(delta)
+		_update_ripples(delta)
+		_update_dust_and_wind(delta)
+		_update_sparks(delta)
+		queue_redraw()
+
+	func _update_lamps(delta: float) -> void:
+		for i in range(LAMPS.size()):
+			var lamp: Dictionary = LAMPS[i]
+			var base_hum := 0.94 + 0.06 * sin(_time * 4.5 + float(lamp["phase"]))
+			_flicker_cooldowns[i] -= delta
+			if _flicker_cooldowns[i] <= 0.0:
+				_flicker_bursts[i] = randf_range(0.22, 0.55)
+				_flicker_cooldowns[i] = randf_range(2.4, 5.6) / float(lamp["flicker_rate"])
+				# Pequenas faíscas elétricas ocasionais nas lâmpadas principais
+				if i >= 1 and randf() < 0.65:
+					_spawn_lamp_sparks(lamp["pos"])
+
+			if _flicker_bursts[i] > 0.0:
+				_flicker_bursts[i] = maxf(_flicker_bursts[i] - delta, 0.0)
+				var jitter := sin(_time * 58.0 + float(i) * 9.0) * cos(_time * 37.0 + float(i) * 3.0)
+				_lamp_intensities[i] = clampf(0.32 + 0.55 * absf(jitter), 0.18, 1.05)
+			else:
+				_lamp_intensities[i] = base_hum
+
+	func _spawn_lamp_sparks(origin: Vector2) -> void:
+		for _k in range(randi_range(3, 6)):
+			_sparks.append({
+				"pos": origin + Vector2(randf_range(-8.0, 8.0), randf_range(-4.0, 4.0)),
+				"vx": randf_range(-55.0, 65.0),
+				"vy": randf_range(15.0, 90.0),
+				"age": 0.0,
+				"life": randf_range(0.22, 0.45)
+			})
+
+	func _update_sparks(delta: float) -> void:
+		for i in range(_sparks.size() - 1, -1, -1):
+			var sp: Dictionary = _sparks[i]
+			sp["age"] = float(sp["age"]) + delta
+			if float(sp["age"]) >= float(sp["life"]):
+				_sparks.remove_at(i)
+				continue
+			sp["vy"] = float(sp["vy"]) + 240.0 * delta
+			sp["pos"] = (sp["pos"] as Vector2) + Vector2(float(sp["vx"]), float(sp["vy"])) * delta
+
+	func _update_smoke(delta: float) -> void:
+		for i in range(SMOKE_EMITTERS.size()):
+			var em: Dictionary = SMOKE_EMITTERS[i]
+			_smoke_timers[i] -= delta
+			if _smoke_timers[i] <= 0.0:
+				_smoke_timers[i] = float(em["rate"]) * randf_range(0.75, 1.35)
+				var is_steam := String(em["kind"]) == "steam"
+				_smoke_particles.append({
+					"pos": (em["pos"] as Vector2) + Vector2(randf_range(-8.0, 8.0), randf_range(-4.0, 4.0)),
+					"vx": randf_range(14.0, 32.0) if not is_steam else randf_range(20.0, 45.0),
+					"vy": randf_range(-34.0, -18.0) if not is_steam else randf_range(-24.0, -10.0),
+					"age": 0.0,
+					"life": randf_range(2.2, 3.6) if not is_steam else randf_range(1.3, 2.2),
+					"r0": randf_range(7.0, 12.0) if not is_steam else randf_range(5.0, 9.0),
+					"r1": randf_range(34.0, 52.0) if not is_steam else randf_range(22.0, 34.0),
+					"steam": is_steam,
+					"wobble": randf_range(0.0, TAU)
+				})
+
+		for i in range(_smoke_particles.size() - 1, -1, -1):
+			var p: Dictionary = _smoke_particles[i]
+			p["age"] = float(p["age"]) + delta
+			if float(p["age"]) >= float(p["life"]):
+				_smoke_particles.remove_at(i)
+				continue
+			var pos: Vector2 = p["pos"]
+			pos.x += (float(p["vx"]) + sin(_time * 2.1 + float(p["wobble"])) * 9.0) * delta
+			pos.y += float(p["vy"]) * delta
+			p["pos"] = pos
+
+	func _update_oil_drips(delta: float) -> void:
+		for i in range(OIL_DRIPS.size()):
+			var cfg: Dictionary = OIL_DRIPS[i]
+			var st: Dictionary = _drip_states[i]
+			var start_p: Vector2 = cfg["start"]
+			var end_y: float = float(cfg["end_y"])
+
+			match String(st["phase"]):
+				"wait":
+					st["timer"] = float(st["timer"]) - delta
+					if float(st["timer"]) <= 0.0:
+						st["phase"] = "form"
+						st["timer"] = 0.42
+						st["y"] = start_p.y
+						st["vy"] = 0.0
+				"form":
+					st["timer"] = float(st["timer"]) - delta
+					if float(st["timer"]) <= 0.0:
+						st["phase"] = "fall"
+						st["vy"] = 35.0
+				"fall":
+					st["vy"] = float(st["vy"]) + 540.0 * delta
+					st["y"] = float(st["y"]) + float(st["vy"]) * delta
+					if float(st["y"]) >= end_y:
+						_ripples.append({
+							"pos": Vector2(start_p.x, end_y),
+							"age": 0.0,
+							"life": 0.65 if bool(cfg["puddle"]) else 0.38,
+							"max_r": 18.0 if bool(cfg["puddle"]) else 9.0
+						})
+						st["phase"] = "wait"
+						st["timer"] = float(cfg["interval"]) * randf_range(0.8, 1.25)
+
+	func _update_ripples(delta: float) -> void:
+		for i in range(_ripples.size() - 1, -1, -1):
+			var rp: Dictionary = _ripples[i]
+			rp["age"] = float(rp["age"]) + delta
+			if float(rp["age"]) >= float(rp["life"]):
+				_ripples.remove_at(i)
+
+	func _update_dust_and_wind(delta: float) -> void:
+		var gust := 1.0 + 0.45 * sin(_time * 1.15)
+		for m in _dust_motes:
+			var p: Vector2 = m["pos"]
+			p.x += float(m["vx"]) * gust * delta
+			p.y += (float(m["vy"]) + sin(_time * 1.8 + float(m["phase"])) * 7.0) * delta
+			if p.x > 1270.0:
+				p.x = 12.0
+				p.y = randf_range(100.0, 620.0)
+			if p.y < 92.0:
+				p.y = 615.0
+			elif p.y > 630.0:
+				p.y = 98.0
+			m["pos"] = p
+
+		for w in _wind_streaks:
+			var p: Vector2 = w["pos"]
+			p.x += float(w["speed"]) * gust * delta
+			p.y += sin(_time * 2.4 + float(w["phase"])) * 10.0 * delta
+			if p.x > 1340.0:
+				p.x = -float(w["len"]) - randf_range(10.0, 90.0)
+				p.y = randf_range(210.0, 650.0)
+			w["pos"] = p
+
+	func _draw() -> void:
+		# 1) Escurecimento sutil global quando as lâmpadas principais piscam
+		var avg_lamp := (_lamp_intensities[1] + _lamp_intensities[2]) * 0.5
+		if avg_lamp < 0.92:
+			var dark_a := clampf((0.92 - avg_lamp) * 0.30, 0.0, 0.22)
+			draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.02, 0.04, dark_a), true)
+
+		# 2) Cones de luz quente e halos pulsantes/piscantes nas 3 luminárias
+		for i in range(LAMPS.size()):
+			var lamp: Dictionary = LAMPS[i]
+			var lp: Vector2 = lamp["pos"]
+			var inten: float = _lamp_intensities[i]
+			var cw: float = float(lamp["cone_w"])
+			var ch: float = float(lamp["cone_h"])
+			var rad: float = float(lamp["radius"])
+
+			var cone := PackedVector2Array([
+				lp + Vector2(-rad * 0.45, 4.0),
+				lp + Vector2(rad * 0.45, 4.0),
+				lp + Vector2(cw * 0.55, ch),
+				lp + Vector2(-cw * 0.55, ch)
+			])
+			draw_colored_polygon(cone, Color(1.0, 0.86, 0.52, 0.075 * inten))
+			draw_circle(lp, rad * 1.45, Color(1.0, 0.84, 0.46, 0.14 * inten))
+			draw_circle(lp, rad * 0.65, Color(1.0, 0.93, 0.70, 0.26 * inten))
+			draw_circle(lp, rad * 0.24, Color(1.0, 0.98, 0.88, 0.55 * inten))
+
+		# 3) Correntes sutis de vento entrando pelas janelas do hangar à esquerda
+		for w in _wind_streaks:
+			var p: Vector2 = w["pos"]
+			var seg_len: float = float(w["len"])
+			var ph: float = float(w["phase"])
+			var a: float = float(w["alpha"]) * (0.65 + 0.35 * sin(_time * 2.0 + ph))
+			var pts := PackedVector2Array()
+			for s in range(7):
+				var t := float(s) / 6.0
+				pts.append(Vector2(p.x + t * seg_len, p.y + sin(_time * 3.2 + ph + t * 4.0) * 5.0))
+			draw_polyline(pts, Color(0.76, 0.88, 0.98, a), 1.6, true)
+
+		# 4) Fumaça do motor e vapor das tubulações
+		for p in _smoke_particles:
+			var t := clampf(float(p["age"]) / float(p["life"]), 0.0, 1.0)
+			var r := lerpf(float(p["r0"]), float(p["r1"]), t)
+			var fade := sin(t * PI)
+			var is_steam := bool(p["steam"])
+			var col := Color(0.84, 0.88, 0.92, 0.22 * fade) if is_steam else Color(0.55, 0.54, 0.52, 0.24 * fade)
+			var pos: Vector2 = p["pos"]
+			draw_circle(pos, r, col)
+			draw_circle(pos + Vector2(r * 0.28, -r * 0.18), r * 0.72, Color(col.r, col.g, col.b, col.a * 0.65))
+
+		# 5) Gotas de óleo escorrendo/pingando e ondulações na poça
+		for i in range(OIL_DRIPS.size()):
+			var cfg: Dictionary = OIL_DRIPS[i]
+			var st: Dictionary = _drip_states[i]
+			var sp: Vector2 = cfg["start"]
+			var phase := String(st["phase"])
+			if phase == "form":
+				var grow := clampf(1.0 - float(st["timer"]) / 0.42, 0.15, 1.0)
+				draw_circle(sp + Vector2(0.0, grow * 3.5), 2.8 * grow, Color(0.07, 0.05, 0.04, 0.92))
+				draw_circle(sp + Vector2(-0.8, grow * 2.8), 0.9 * grow, Color(0.72, 0.66, 0.54, 0.65))
+			elif phase == "fall":
+				var dp := Vector2(sp.x, float(st["y"]))
+				var stretch := clampf(float(st["vy"]) / 160.0, 1.0, 2.8)
+				var drop_pts := PackedVector2Array([
+					dp + Vector2(0.0, -5.5 * stretch),
+					dp + Vector2(2.6, 0.5),
+					dp + Vector2(0.0, 3.8),
+					dp + Vector2(-2.6, 0.5)
+				])
+				draw_colored_polygon(drop_pts, Color(0.06, 0.05, 0.04, 0.94))
+				draw_circle(dp + Vector2(-0.8, 0.6), 1.0, Color(0.82, 0.76, 0.62, 0.75))
+
+		for rp in _ripples:
+			var t := clampf(float(rp["age"]) / float(rp["life"]), 0.0, 1.0)
+			var rx := lerpf(3.0, float(rp["max_r"]), t)
+			var ry := rx * 0.34
+			var a := (1.0 - t) * 0.55
+			var center: Vector2 = rp["pos"]
+			var pts := PackedVector2Array()
+			for k in range(21):
+				var ang := TAU * float(k) / 20.0
+				pts.append(center + Vector2(cos(ang) * rx, sin(ang) * ry))
+			draw_polyline(pts, Color(0.72, 0.64, 0.48, a), 1.4, true)
+
+		# 6) Partículas de poeira flutuando sob a luz
+		for m in _dust_motes:
+			var p: Vector2 = m["pos"]
+			var tw := 0.45 + 0.55 * sin(_time * 2.6 + float(m["phase"]))
+			draw_circle(p, float(m["r"]), Color(1.0, 0.93, 0.74, 0.28 * tw))
+
+		# 7) Faíscas elétricas das lâmpadas piscando
+		for sp in _sparks:
+			var t := clampf(float(sp["age"]) / float(sp["life"]), 0.0, 1.0)
+			var a := 1.0 - t
+			var p: Vector2 = sp["pos"]
+			var tail := p - Vector2(float(sp["vx"]), float(sp["vy"])) * 0.03
+			draw_line(tail, p, Color(1.0, 0.92, 0.58, a), 1.8, true)
+			draw_circle(p, 1.8, Color(1.0, 0.98, 0.85, a))
+
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_workshop_background()
@@ -170,6 +483,11 @@ func _ready() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_set_object_labels_visible(false)
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if _clues_overlay and _clues_overlay.visible:
+			_clues_overlay.visible = false
+		else:
+			get_tree().change_scene_to_file(MENU_SCENE)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -179,15 +497,27 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _update_play_layer_transform() -> void:
-	if _play_layer == null:
-		return
-	var vp := size
-	if vp.x <= 0.0 or vp.y <= 0.0:
-		return
-	var s := maxf(vp.x / BASE_SIZE.x, vp.y / BASE_SIZE.y)
-	_play_layer.size = BASE_SIZE
-	_play_layer.scale = Vector2(s, s)
-	_play_layer.position = (vp - BASE_SIZE * s) * 0.5
+	RouteState.fit_layer_to_viewport(_play_layer, size, BASE_SIZE)
+	var safe := RouteState.get_safe_margins(get_viewport())
+	var ml := float(safe["left"])
+	var mr := float(safe["right"])
+	var mt := float(safe["top"])
+	var mb := float(safe["bottom"])
+	if is_instance_valid(_top_bar):
+		_top_bar.offset_left = 16.0 + ml
+		_top_bar.offset_right = -16.0 - mr
+		_top_bar.offset_top = 12.0 + mt
+		_top_bar.offset_bottom = 86.0 + mt
+	if is_instance_valid(_checklist_bar):
+		_checklist_bar.offset_left = 16.0 + ml
+		_checklist_bar.offset_right = -16.0 - mr
+		_checklist_bar.offset_top = -62.0 - mb
+		_checklist_bar.offset_bottom = -12.0 - mb
+	if is_instance_valid(_result_banner):
+		_result_banner.offset_left = 16.0 + ml
+		_result_banner.offset_right = -16.0 - mr
+		_result_banner.offset_top = -124.0 - mb
+		_result_banner.offset_bottom = -12.0 - mb
 
 
 func _load_texture_safe(res_path: String) -> Texture2D:
@@ -204,18 +534,8 @@ func _load_texture_safe(res_path: String) -> Texture2D:
 
 
 func _build_workshop_background() -> void:
-	var bg := TextureRect.new()
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	var tex := _load_texture_safe("res://assets/art/oficina_bg.jpg")
-	if tex:
-		bg.texture = tex
-	add_child(bg)
-
-	_play_layer = Control.new()
-	_play_layer.size = BASE_SIZE
-	add_child(_play_layer)
+	_play_layer = RouteState.build_fitted_backdrop(self, tex, BASE_SIZE, "PlayLayer", _make_cloth_wind_material())
 
 	# Sprites posicionáveis na oficina (galão de combustível, filtro, pontos de conexão e tubulações penduradas)
 	for ev in EVIDENCES:
@@ -244,6 +564,55 @@ func _build_workshop_background() -> void:
 			spr.texture = spr_tex
 		_play_layer.add_child(spr)
 		_prop_sprites[ev_id] = spr
+
+	_atmosphere_layer = WorkshopAtmosphere.new()
+	_atmosphere_layer.size = BASE_SIZE
+	_atmosphere_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_play_layer.add_child(_atmosphere_layer)
+
+
+func _make_cloth_wind_material() -> ShaderMaterial:
+	# Shader de ondulação localizada que anima o vento nos panos e mangueiras penduradas da oficina
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+
+float cloth_mask(vec2 uv, vec2 center, vec2 half_sz) {
+	vec2 d = (uv - center) / half_sz;
+	float dist = length(d);
+	float radial = 1.0 - smoothstep(0.45, 1.0, dist);
+	// Mais movimento na ponta inferior pendurada, fixo na borda superior
+	float hang = smoothstep(-0.75, 0.85, d.y);
+	return radial * hang;
+}
+
+void fragment() {
+	vec2 uv = UV;
+	float t = TIME;
+	float gust = 0.65 + 0.35 * sin(t * 1.15);
+
+	// 5 panos pendurados na oficina + 2 mangueiras penduradas na parede direita
+	float m1 = cloth_mask(uv, vec2(0.066, 0.905), vec2(0.042, 0.055)); // Pano no caixote esquerdo
+	float m2 = cloth_mask(uv, vec2(0.373, 0.618), vec2(0.032, 0.048)); // Pano na bancada esquerda
+	float m3 = cloth_mask(uv, vec2(0.528, 0.320), vec2(0.034, 0.036)); // Pano na prateleira superior
+	float m4 = cloth_mask(uv, vec2(0.722, 0.772), vec2(0.030, 0.038)); // Pano na bandeja do motor
+	float m5 = cloth_mask(uv, vec2(0.886, 0.625), vec2(0.034, 0.048)); // Pano na bancada direita
+	float m6 = cloth_mask(uv, vec2(0.785, 0.345), vec2(0.032, 0.080)) * 0.55; // Mangueira esquerda
+	float m7 = cloth_mask(uv, vec2(0.940, 0.315), vec2(0.032, 0.085)) * 0.55; // Mangueira direita
+
+	float mask = clamp(m1 + m2 + m3 + m4 + m5 + m6 + m7, 0.0, 1.0);
+	if (mask > 0.001) {
+		float wave_x = sin(t * 3.1 + uv.y * 38.0 + uv.x * 11.0) * 0.0038 * gust;
+		float wave_y = cos(t * 2.4 + uv.x * 26.0) * 0.0014 * gust;
+		uv += vec2(wave_x, wave_y) * mask;
+	}
+
+	COLOR = texture(TEXTURE, uv);
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	return mat
 
 
 func _build_hotspots() -> void:
@@ -300,7 +669,11 @@ func _build_hotspots() -> void:
 		_play_layer.add_child(marker)
 		_hotspot_markers[ev_id] = marker
 
-		var btn := _make_hotspot_button(r)
+		# Área de toque levemente ampliada para facilitar o toque em telas mobile
+		var touch_r := r.grow(10.0)
+		touch_r.position.x = clampf(touch_r.position.x, 0.0, BASE_SIZE.x - touch_r.size.x)
+		touch_r.position.y = clampf(touch_r.position.y, 0.0, BASE_SIZE.y - touch_r.size.y)
+		var btn := _make_hotspot_button(touch_r)
 		btn.pressed.connect(func() -> void:
 			_on_evidence_clicked(ev_id, ev_title)
 		)
@@ -419,18 +792,18 @@ func _make_hotspot_button(r: Rect2) -> Button:
 
 
 func _build_hud() -> void:
-	var top_bar := PanelContainer.new()
-	top_bar.anchor_right = 1.0
-	top_bar.offset_left = 16
-	top_bar.offset_right = -16
-	top_bar.offset_top = 12
-	top_bar.offset_bottom = 86
-	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.09, 0.06, 0.92), COLOR_GOLD))
-	add_child(top_bar)
+	_top_bar = PanelContainer.new()
+	_top_bar.anchor_right = 1.0
+	_top_bar.offset_left = 16
+	_top_bar.offset_right = -16
+	_top_bar.offset_top = 12
+	_top_bar.offset_bottom = 86
+	_top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.09, 0.06, 0.92), COLOR_GOLD))
+	add_child(_top_bar)
 
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 14)
-	top_bar.add_child(hbox)
+	_top_bar.add_child(hbox)
 
 	var back_btn := _make_button("← MENU", false, 44)
 	back_btn.custom_minimum_size = Vector2(110, 44)
@@ -461,9 +834,12 @@ func _build_hud() -> void:
 
 	var reveal_btn := _make_button("MOSTRAR NOMES", false, 44)
 	reveal_btn.custom_minimum_size = Vector2(175, 44)
-	reveal_btn.tooltip_text = "Mantenha pressionado para exibir os nomes de todos os objetos clicáveis"
-	reveal_btn.button_down.connect(func() -> void: _set_object_labels_visible(true))
-	reveal_btn.button_up.connect(func() -> void: _set_object_labels_visible(false))
+	reveal_btn.toggle_mode = true
+	reveal_btn.tooltip_text = "Toque para exibir ou ocultar os nomes dos objetos na oficina"
+	reveal_btn.toggled.connect(func(pressed: bool) -> void:
+		_set_object_labels_visible(pressed)
+		reveal_btn.text = "OCULTAR NOMES" if pressed else "MOSTRAR NOMES"
+	)
 	hbox.add_child(reveal_btn)
 
 	var clues_btn := _make_button("PISTAS EM DOCUMENTOS", true, 44)
@@ -473,21 +849,21 @@ func _build_hud() -> void:
 
 
 func _build_checklist_bar() -> void:
-	var bar := PanelContainer.new()
-	bar.anchor_top = 1.0
-	bar.anchor_bottom = 1.0
-	bar.anchor_right = 1.0
-	bar.offset_left = 16
-	bar.offset_right = -16
-	bar.offset_top = -62
-	bar.offset_bottom = -12
-	bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.09, 0.06, 0.92), COLOR_GOLD))
-	add_child(bar)
+	_checklist_bar = PanelContainer.new()
+	_checklist_bar.anchor_top = 1.0
+	_checklist_bar.anchor_bottom = 1.0
+	_checklist_bar.anchor_right = 1.0
+	_checklist_bar.offset_left = 16
+	_checklist_bar.offset_right = -16
+	_checklist_bar.offset_top = -62
+	_checklist_bar.offset_bottom = -12
+	_checklist_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.09, 0.06, 0.92), COLOR_GOLD))
+	add_child(_checklist_bar)
 
 	var hbox := HBoxContainer.new()
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	hbox.add_theme_constant_override("separation", 18)
-	bar.add_child(hbox)
+	_checklist_bar.add_child(hbox)
 
 	for ev in EVIDENCES:
 		var lbl := Label.new()
@@ -577,17 +953,27 @@ func _build_clues_overlay() -> void:
 	h.add_theme_color_override("font_color", COLOR_CRIMSON)
 	vbox.add_child(h)
 
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(scroll)
+
+	var clues_box := VBoxContainer.new()
+	clues_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	clues_box.add_theme_constant_override("separation", 10)
+	scroll.add_child(clues_box)
+
 	for ev in EVIDENCES:
 		var lbl := Label.new()
 		lbl.text = "• %s: %s" % [ev["title"], ev["hint"]]
 		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		lbl.add_theme_font_size_override("font_size", 14)
+		lbl.add_theme_font_size_override("font_size", 15)
 		lbl.add_theme_color_override("font_color", COLOR_INK)
-		vbox.add_child(lbl)
+		clues_box.add_child(lbl)
 
-	var close_btn := _make_button("FECHAR PISTAS", true, 44)
+	var close_btn := _make_button("FECHAR PISTAS", true, 48)
 	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	close_btn.custom_minimum_size = Vector2(200, 44)
+	close_btn.custom_minimum_size = Vector2(210, 48)
 	close_btn.pressed.connect(func() -> void: _clues_overlay.visible = false)
 	vbox.add_child(close_btn)
 

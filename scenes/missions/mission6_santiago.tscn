@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/missions/ato6_santiago.gd" id="1_ato6"]
+
+[node name="Ato6Santiago" type="Control"]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_ato6")

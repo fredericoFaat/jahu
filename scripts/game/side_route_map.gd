@@ -1,7 +1,7 @@
 extends Control
 class_name SideRouteMap
 
-## Mapa 2D em visão lateral exibindo os 11 pontos da rota do Jahu e o progresso do voo atual.
+## Mapa 2D em visão lateral exibindo os 12 pontos da rota do Jahu e o progresso do voo atual.
 
 const COLOR_GOLD := Color("#d4ae6a")
 const COLOR_CREAM := Color("#f7ebd2")
@@ -39,8 +39,9 @@ func _draw() -> void:
 		var t := float(i) / float(count - 1)
 		var x := margin_x + t * span_x
 		pts.append(Vector2(x, line_y))
-		# Pequena silhueta de terra/porto sob cada parada
-		draw_circle(Vector2(x, line_y + 9.0), 8.0, COLOR_LAND)
+		# Pequena silhueta de terra/porto sob cada parada (exceto na Travessia em alto-mar)
+		if stops[i] != "Travessia":
+			draw_circle(Vector2(x, line_y + 9.0), 8.0, COLOR_LAND)
 
 	# Segmentos da rota
 	for i in range(count - 1):
@@ -48,7 +49,7 @@ func _draw() -> void:
 		var w := 3.0 if i <= current_leg else 1.8
 		draw_line(pts[i], pts[i + 1], col, w, true)
 
-	# Marcadores e nomes das 11 localidades
+	# Marcadores e nomes das 12 localidades
 	var font := ThemeDB.fallback_font
 	for i in range(count):
 		var p := pts[i]

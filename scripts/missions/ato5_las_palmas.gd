@@ -59,6 +59,8 @@ const KITS_DATA: Array[Dictionary] = [
 ]
 
 var _play_layer: Control
+var _top_bar: PanelContainer
+var _assoc_panel: PanelContainer
 var _selected_char_id: String = ""
 var _assignments: Dictionary = {} # kit_id -> char_id
 var _char_to_kit: Dictionary = {} # char_id -> kit_id
@@ -90,16 +92,33 @@ func _ready() -> void:
 	call_deferred("_update_play_layer_transform")
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		get_tree().change_scene_to_file(MENU_SCENE)
+
+
 func _update_play_layer_transform() -> void:
-	if _play_layer == null:
-		return
-	var vp := size
-	if vp.x <= 0.0 or vp.y <= 0.0:
-		return
-	var s := maxf(vp.x / BASE_SIZE.x, vp.y / BASE_SIZE.y)
-	_play_layer.size = BASE_SIZE
-	_play_layer.scale = Vector2(s, s)
-	_play_layer.position = (vp - BASE_SIZE * s) * 0.5
+	RouteState.fit_layer_to_viewport(_play_layer, size, BASE_SIZE)
+	var safe := RouteState.get_safe_margins(get_viewport())
+	var ml := float(safe["left"])
+	var mr := float(safe["right"])
+	var mt := float(safe["top"])
+	var mb := float(safe["bottom"])
+	if is_instance_valid(_top_bar):
+		_top_bar.offset_left = 14.0 + ml
+		_top_bar.offset_right = -14.0 - mr
+		_top_bar.offset_top = 8.0 + mt
+		_top_bar.offset_bottom = 78.0 + mt
+	if is_instance_valid(_assoc_panel):
+		_assoc_panel.offset_left = 14.0 + ml
+		_assoc_panel.offset_right = -14.0 - mr
+		_assoc_panel.offset_top = 84.0 + mt
+		_assoc_panel.offset_bottom = 160.0 + mt
+	if is_instance_valid(_result_banner):
+		_result_banner.offset_left = 18.0 + ml
+		_result_banner.offset_right = -18.0 - mr
+		_result_banner.offset_top = -124.0 - mb
+		_result_banner.offset_bottom = -12.0 - mb
 
 
 func _load_texture_safe(res_path: String) -> Texture2D:
@@ -114,21 +133,14 @@ func _load_texture_safe(res_path: String) -> Texture2D:
 
 
 func _build_background_and_play_layer() -> void:
-	var bg := TextureRect.new()
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	var full_tex := _load_texture_safe(BG_TEXTURE_PATH)
+	var cropped_tex: Texture2D = null
 	if full_tex:
 		var atlas := AtlasTexture.new()
 		atlas.atlas = full_tex
 		atlas.region = BG_CROP_RECT
-		bg.texture = atlas
-	add_child(bg)
-
-	_play_layer = Control.new()
-	_play_layer.size = BASE_SIZE
-	add_child(_play_layer)
+		cropped_tex = atlas
+	_play_layer = RouteState.build_fitted_backdrop(self, cropped_tex, BASE_SIZE, "PlayLayer")
 
 
 func _build_hotspots() -> void:
@@ -207,7 +219,7 @@ func _build_hotspots() -> void:
 		badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		badge.add_child(badge_lbl)
 
-		var btn := _make_transparent_button(r)
+		var btn := _make_transparent_button(r.grow(8.0))
 		btn.tooltip_text = "%s (%s)" % [klabel, role]
 		btn.mouse_entered.connect(func() -> void:
 			if not _locked and not _completed and not _assignments.has(kid):
@@ -231,18 +243,18 @@ func _build_hotspots() -> void:
 
 
 func _build_hud() -> void:
-	var top_bar := PanelContainer.new()
-	top_bar.anchor_right = 1.0
-	top_bar.offset_left = 14
-	top_bar.offset_right = -14
-	top_bar.offset_top = 8
-	top_bar.offset_bottom = 78
-	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.09, 0.06, 0.94), COLOR_GOLD))
-	add_child(top_bar)
+	_top_bar = PanelContainer.new()
+	_top_bar.anchor_right = 1.0
+	_top_bar.offset_left = 14
+	_top_bar.offset_right = -14
+	_top_bar.offset_top = 8
+	_top_bar.offset_bottom = 78
+	_top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.09, 0.06, 0.94), COLOR_GOLD))
+	add_child(_top_bar)
 
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 14)
-	top_bar.add_child(hbox)
+	_top_bar.add_child(hbox)
 
 	var back_btn := _make_button("← MENU", false, 40)
 	back_btn.custom_minimum_size = Vector2(110, 40)
@@ -261,7 +273,7 @@ func _build_hud() -> void:
 	title_box.add_child(title)
 
 	_feedback_label = Label.new()
-	_feedback_label.text = "Clique em um personagem no píer e depois clique no kit de equipamentos correspondente."
+	_feedback_label.text = "Toque em um personagem no píer e depois toque no kit de equipamentos correspondente."
 	_feedback_label.add_theme_font_size_override("font_size", 13)
 	_feedback_label.add_theme_color_override("font_color", COLOR_CREAM)
 	title_box.add_child(_feedback_label)
@@ -275,19 +287,19 @@ func _build_hud() -> void:
 
 func _build_associations_panel() -> void:
 	# Painel de associações posicionado acima dos personagens
-	var panel := PanelContainer.new()
-	panel.anchor_right = 1.0
-	panel.offset_left = 14
-	panel.offset_right = -14
-	panel.offset_top = 84
-	panel.offset_bottom = 160
-	panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.11, 0.08, 0.05, 0.86), Color("#b58f52")))
-	add_child(panel)
+	_assoc_panel = PanelContainer.new()
+	_assoc_panel.anchor_right = 1.0
+	_assoc_panel.offset_left = 14
+	_assoc_panel.offset_right = -14
+	_assoc_panel.offset_top = 84
+	_assoc_panel.offset_bottom = 160
+	_assoc_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.11, 0.08, 0.05, 0.86), Color("#b58f52")))
+	add_child(_assoc_panel)
 
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 12)
-	panel.add_child(row)
+	_assoc_panel.add_child(row)
 
 	for k in KITS_DATA:
 		var kid: String = k["id"]
@@ -415,7 +427,7 @@ func _build_result_overlay() -> void:
 	next_btn.custom_minimum_size = Vector2(260, 46)
 	next_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	next_btn.pressed.connect(func() -> void:
-		RouteState.setup_flight(3)
+		RouteState.setup_flight(3, "res://scenes/missions/mission6_santiago.tscn", "INICIAR ATO 6: SANTIAGO >>")
 		get_tree().change_scene_to_file(NEXT_FLIGHT_SCENE)
 	)
 	hbox.add_child(next_btn)

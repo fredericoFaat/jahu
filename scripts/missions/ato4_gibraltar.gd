@@ -87,6 +87,7 @@ class PartOverlay extends Control:
 
 
 var _play_layer: Control
+var _top_bar: PanelContainer
 var _part_nodes: Dictionary = {}
 var _replaced_ids: Dictionary = {}
 var _active_part_id: String = ""
@@ -141,16 +142,28 @@ func _process(delta: float) -> void:
 		_refresh_active_visual()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		get_tree().change_scene_to_file(MENU_SCENE)
+
+
 func _update_play_layer_transform() -> void:
-	if _play_layer == null:
-		return
-	var vp := size
-	if vp.x <= 0.0 or vp.y <= 0.0:
-		return
-	var s := maxf(vp.x / BASE_SIZE.x, vp.y / BASE_SIZE.y)
-	_play_layer.size = BASE_SIZE
-	_play_layer.scale = Vector2(s, s)
-	_play_layer.position = (vp - BASE_SIZE * s) * 0.5
+	RouteState.fit_layer_to_viewport(_play_layer, size, BASE_SIZE)
+	var safe := RouteState.get_safe_margins(get_viewport())
+	var ml := float(safe["left"])
+	var mr := float(safe["right"])
+	var mt := float(safe["top"])
+	var mb := float(safe["bottom"])
+	if is_instance_valid(_top_bar):
+		_top_bar.offset_left = 12.0 + ml
+		_top_bar.offset_right = -12.0 - mr
+		_top_bar.offset_top = 8.0 + mt
+		_top_bar.offset_bottom = 92.0 + mt
+	if is_instance_valid(_result_banner):
+		_result_banner.offset_left = 18.0 + ml
+		_result_banner.offset_right = -18.0 - mr
+		_result_banner.offset_top = -124.0 - mb
+		_result_banner.offset_bottom = -12.0 - mb
 
 
 func _load_texture_safe(res_path: String) -> Texture2D:
@@ -165,18 +178,8 @@ func _load_texture_safe(res_path: String) -> Texture2D:
 
 
 func _build_background_and_play_layer() -> void:
-	var bg := TextureRect.new()
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	var tex := _load_texture_safe(BG_TEXTURE_PATH)
-	if tex:
-		bg.texture = tex
-	add_child(bg)
-
-	_play_layer = Control.new()
-	_play_layer.size = BASE_SIZE
-	add_child(_play_layer)
+	_play_layer = RouteState.build_fitted_backdrop(self, tex, BASE_SIZE, "PlayLayer")
 
 
 func _build_part_hotspots() -> void:
@@ -209,9 +212,10 @@ func _build_part_hotspots() -> void:
 		badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		badge.add_child(badge_lbl)
 
+		var touch_r := r.grow(8.0)
 		var btn := Button.new()
-		btn.position = r.position
-		btn.size = r.size
+		btn.position = touch_r.position
+		btn.size = touch_r.size
 		btn.flat = true
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		var empty := StyleBoxEmpty.new()
@@ -243,18 +247,18 @@ func _build_part_hotspots() -> void:
 
 
 func _build_hud() -> void:
-	var top_bar := PanelContainer.new()
-	top_bar.anchor_right = 1.0
-	top_bar.offset_left = 12
-	top_bar.offset_right = -12
-	top_bar.offset_top = 8
-	top_bar.offset_bottom = 92
-	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.10, 0.17, 0.23, 1.0), COLOR_GOLD))
-	add_child(top_bar)
+	_top_bar = PanelContainer.new()
+	_top_bar.anchor_right = 1.0
+	_top_bar.offset_left = 12
+	_top_bar.offset_right = -12
+	_top_bar.offset_top = 8
+	_top_bar.offset_bottom = 92
+	_top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.10, 0.17, 0.23, 1.0), COLOR_GOLD))
+	add_child(_top_bar)
 
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 16)
-	top_bar.add_child(hbox)
+	_top_bar.add_child(hbox)
 
 	var back_btn := _make_button("← MENU", false, 44)
 	back_btn.custom_minimum_size = Vector2(115, 44)
@@ -273,7 +277,7 @@ func _build_hud() -> void:
 	title_box.add_child(title)
 
 	_feedback_label = Label.new()
-	_feedback_label.text = "Clique em uma peça sinalizada para iniciar o pisca-pisca e acerte 5 cliques cada vez que ela reaparecer."
+	_feedback_label.text = "Toque em uma peça sinalizada para iniciar o pisca-pisca e acerte 5 toques cada vez que ela reaparecer."
 	_feedback_label.add_theme_font_size_override("font_size", 14)
 	_feedback_label.add_theme_color_override("font_color", COLOR_CREAM)
 	title_box.add_child(_feedback_label)
